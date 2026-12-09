@@ -1,3 +1,8 @@
+/**
+ * Renders the favorites drawer for home and shared page shells, including created folders, subscribed
+ * collections, and followed series. Owns folder and video pagination, search, folder creation and
+ * deletion, and lazy loading of folder hover previews.
+ */
 import { type BiliId } from '../../shared/json';
 import { collectedFolders, createFolder, deleteFolder, folderPlayUrl, folderUrl, folderVideos, followedMedia, folders, seasonVideos, type Folder, type FollowMedia } from '../api/fav';
 import { videoCard, skeleton, cardData } from './card';

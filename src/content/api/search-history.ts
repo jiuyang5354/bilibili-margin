@@ -1,3 +1,7 @@
+/**
+ * Sends local search-history operations to the service worker and supplies legacy page-local history
+ * for migration. The service worker applies the history setting and owns persistence and cleanup.
+ */
 import { loadSettings, onSettingsChange } from '../../shared/settings';
 import { cleanHistory, SEARCH_HISTORY_KEY, type HistoryMessage, type SearchEntry } from '../../shared/privacy';
 

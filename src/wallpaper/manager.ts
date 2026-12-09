@@ -1,3 +1,7 @@
+/**
+ * Manages the local wallpaper library, import and repair jobs, rotation, audio controls, and stage
+ * previews. Owns cancellation and temporary URLs for media probes and thumbnail rendering.
+ */
 import { stillScenePoster } from './scene-poster';
 import { trackWallpaperPointer } from '../shared/wallpaper-pointer';
 import { DEFAULTS, loadSettings, onSettingsChange, saveSettings, type Settings } from '../shared/settings';

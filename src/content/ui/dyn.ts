@@ -1,3 +1,7 @@
+/**
+ * Renders dynamic cards and their like, repost, and comment actions for the feed and personal space.
+ * The author avatar and name share the destination resolved by the dynamic API adapter.
+ */
 import { positiveId, type BiliId } from '../../shared/json';
 import { castVote, dynCommentTarget, dynLike, dynReplies, dynReply, dynReplyLike, dynRepost, dynReserve, dynSubReplies, voteInfo, type Dyn, type DynText, type Reply, type VoteInfo } from '../api/dyn';
 import { nav } from '../api/http';

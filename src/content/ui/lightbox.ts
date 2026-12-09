@@ -1,3 +1,7 @@
+/**
+ * Displays images from dynamics and private messages in a shared lightbox. Owns keyboard navigation,
+ * image prefetch, and teardown in the host Shadow DOM.
+ */
 import { h, icon, ICONS, revealInContainer } from '../dom';
 import { httpUrl } from '../../shared/url';
 import { containModalFocus } from './modal-focus';

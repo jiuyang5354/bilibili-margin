@@ -1,3 +1,7 @@
+/**
+ * Renders the home background using WebGL shaders, custom images, or the live-wallpaper stage.
+ * Coordinates theme transitions, frame scheduling, the glass lens, and custom-image compression.
+ */
 import { introActive, onIntroEnd } from '../intro-gate';
 import { trackWallpaperPointer } from '../../shared/wallpaper-pointer';
 import type { Background, ShaderId } from '../../shared/settings';

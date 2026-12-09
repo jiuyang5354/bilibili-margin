@@ -1,3 +1,8 @@
+/**
+ * Bilibili favorites API for personal and public folders, subscribed collections, pageable video lists
+ * and search, and followed series. Mutations cover folder creation and deletion and video removal,
+ * move, and copy. Used by the favorites drawer, top-bar popovers, and space pages.
+ */
 import { positiveId, decimalId, type BiliId } from '../../shared/json';
 import { getJSON, nav, postForm, https } from './http';
 import type { Video } from './feed';

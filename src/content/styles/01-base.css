@@ -1,3 +1,7 @@
+/**
+ * Base styles for the Shadow DOM UI. styles/index.ts concatenates this sheet first so component
+ * styles can build on its host reset, fixed layout, and shared design tokens.
+ */
 :host { all: initial; }
 /* 接管页宿主固定在视口，防止 scroll-bridge 同步 html.scrollTop 时 Chromium 合成层把 Shadow DOM 内的 .app 瞬时带偏；
  * 内部 .app 改用 absolute 贴满宿主，避免嵌套 fixed + 吸顶 backdrop-filter 触发 Chromium 合成器掉帧 */

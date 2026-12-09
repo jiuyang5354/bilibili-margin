@@ -1,3 +1,8 @@
+/**
+ * Defines the folder silhouettes and decorative layers used by the favorites drawer and space grid.
+ * Installs shared SVG clips and masks in each root and enables prism refraction in compatible Chromium
+ * engines. The folder skin is separate from preview content and interaction in glass-folder.ts.
+ */
 import { h, setMarkup } from '../dom';
 
 // The drawer's 340 × 272 silhouette. The space grid uses the same outlines at its own aspect ratio.

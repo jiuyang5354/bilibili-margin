@@ -1,3 +1,7 @@
+/**
+ * Animates Bilibili's native long-press like/coin/favorite action. Watches the native result and
+ * coordinates the pointer release while the native buttons continue to perform account actions.
+ */
 
 import { setMarkup } from '../dom';
 import { onUiMotionChange, uiReducedMotion as reducedMotion } from '../motion';/**

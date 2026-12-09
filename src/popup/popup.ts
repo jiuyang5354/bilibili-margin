@@ -1,3 +1,8 @@
+/**
+ * Renders the extension popup settings, version and release history. Manual installs can check for
+ * new GitHub releases. The #release-check view requests the optional permission for a release-page
+ * check and then runs that check.
+ */
 import { loadSettings, onSettingsChange, saveSettings, REDESIGN_PAGES, REDESIGN_LABELS, type Settings, type Theme } from '../shared/settings';
 import { checkRelease, checkViaReleasePage, RELEASE_PERMISSION, newerRelease } from '../shared/releases';
 import { BG_WALLPAPER_SUMMARY_KEY, type WallpaperSummary } from '../shared/wallpaper';

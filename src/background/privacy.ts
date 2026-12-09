@@ -1,3 +1,8 @@
+/**
+ * Validates runtime message senders, including eligible Bilibili pages and the extension's popup and
+ * wallpaper manager. Restricts session storage to trusted extension contexts and owns local search
+ * history, including legacy migration and cleanup when recording is disabled.
+ */
 import { loadSettings } from '../shared/settings';
 import { cleanHistory, SEARCH_HISTORY_KEY, type HistoryMessage } from '../shared/privacy';
 import { APP_AUTH_KEY } from '../shared/app-feed';

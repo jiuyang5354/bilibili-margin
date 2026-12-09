@@ -1,3 +1,8 @@
+/**
+ * Validates scope and merges SuperChat messages and withdrawals for the current session. The service
+ * worker serializes writes across tabs, enforces the shared storage budget, and evicts old rooms.
+ * The content script uses the same archive parser and merge rules for reads and pending writes.
+ */
 import { scId, scMessage, type LiveSc, type ScUpdate } from '../content/live-sc-protocol';
 
 export type Scope = { room: string; start: number; path: string };

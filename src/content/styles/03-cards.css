@@ -1,4 +1,8 @@
 @import '../../../public/release-picker.css';
+/**
+ * Shared video card styling and release picker styles. styles/index.ts places this sheet among the
+ * other card and layout styles for the Shadow DOM UI.
+ */
 
 /* card extras */
 .card { contain: layout style; }
