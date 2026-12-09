@@ -123,6 +123,19 @@ interface Prefs {
     }
   }
 
+  /** 抹掉自己造成的污染时用；用户动过设置则不调用 */
+  function writeOfficialMode(value: number): void {
+    try {
+      const raw = localStorage.getItem('bpx_player_profile');
+      if (!raw) return;
+      const p = JSON.parse(raw) as { media?: Record<string, unknown> };
+      if (!p.media || typeof p.media !== 'object') return;
+      if (p.media.handoff === value) return;
+      p.media.handoff = value;
+      localStorage.setItem('bpx_player_profile', JSON.stringify(p));
+    } catch { /* 隐私模式 */ }
+  }
+
   const STORE_KEY = 'margin-patch:autoplay';
   const DEFAULTS: Prefs = {
     collection: true,
@@ -308,12 +321,12 @@ interface Prefs {
       const { baseline, player: p } = takeover;
       takeover = null;
       if (userTouchedMode) return;
-      if (getPlayer() !== p || !p.getHandoff || !p.setHandoff || readOfficialMode() !== baseline) return;
+      // 用持有的实例收尾：换页后 getPlayer() 可能已经换成新实例
       try {
-        // 内存被别的东西改过就别碰；还是 2 才说明仍是我们设的
-        if (p.getHandoff() !== 2) return;
-        try { p.setHandoff(baseline); } catch { /* 忽略 */ }
+        if (p.getHandoff?.() === 2 && p.setHandoff) p.setHandoff(baseline);
       } catch { /* 忽略 */ }
+      // 临时设的 2 可能已被 B 站回写进持久配置，一并改回
+      if (baseline === 0 && readOfficialMode() === 2) writeOfficialMode(0);
     };
 
     const onEnded = (e: Event): void => {
@@ -350,7 +363,8 @@ interface Prefs {
 
     // 切集时播放器实例复用，若内存里还留着 2，纠正回用户设置
     const onMeta = (): void => {
-      if (takeover) return;
+      // 换集/换页：旧接管先收尾，否则残留的 2 会一直被 B 站沿用
+      if (takeover) release(takeover.gen);
       const p = getPlayer();
       const off = readOfficialMode();
       if (!p?.getHandoff || !p.setHandoff || off === null) return;
@@ -359,6 +373,12 @@ interface Prefs {
       } catch { /* 忽略 */ }
     };
     document.addEventListener('loadedmetadata', onMeta, true);
+
+    // 离开页面（点推荐视频、刷新、关标签）时兜底收尾
+    const onHide = (): void => {
+      if (takeover) release(takeover.gen);
+    };
+    window.addEventListener('pagehide', onHide);
 
     // 换页后播放器可能带着上一页的内存值，而 loadedmetadata 早于这里注册，
     // onMeta 来不及纠正；启动时先对齐一次，避免这一页第一次播完不连播
@@ -390,6 +410,7 @@ interface Prefs {
       const t = e.target;
       if (!(t instanceof Element)) return;
       if (!t.closest('.bpx-player-ctrl-setting-handoff')) return;
+      if (!e.isTrusted) return;   // B 站自己刷新单选不算用户操作
       userTouchedMode = true;
       window.setTimeout(() => syncSwitchUsability(), 150);
     };
@@ -403,6 +424,7 @@ interface Prefs {
       clearTimeout(menuTimer);
       document.removeEventListener('change', onModeChange, true);
       document.removeEventListener('click', onModeChange, true);
+      window.removeEventListener('pagehide', onHide);
       // 停用时若仍在接管中，恢复用户自己的值；用户动过设置就不动
       clearTimeout(settleTimer);
       if (takeover) release(takeover.gen);
