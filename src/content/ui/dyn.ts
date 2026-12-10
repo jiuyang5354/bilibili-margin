@@ -95,10 +95,12 @@ export function dynCard(d: Dyn, nested = false, withAuthor = false): HTMLElement
   if (nested) return h('div', { class: 'dy nested' }, h('div', { class: 'dy-eyebrow' }, open()), body);
   const badgeEl = () => d.badge && !d.blocked?.charging ? h('span', { class: 'dy-charge-badge' }, d.badge) : null;
   // 动态首页：21st SocialPostCard 的作者行（头像 · 名字 · 时间/类型），空间页作者固定所以只留眉标
+  // 头像和名字去作者的真实去向：剧集（如「镇魂街 第五季」）进番剧页而不是共用 mid 的个人空间
+  const isSpace = /^https:\/\/space\.bilibili\.com\/\d+(\/|$)/.test(d.authorUrl);
   const by = withAuthor ? h('div', { class: 'dy-by' },
-    h('a', { class: 'dy-by-face', href: `https://space.bilibili.com/${d.mid}`, 'aria-label': `${d.author} 的个人空间`, ...ext }, h('img', { src: d.face ? `${d.face}@80w_80h_1c.webp` : '', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })),
+    h('a', { class: 'dy-by-face', href: d.authorUrl, 'aria-label': isSpace ? `${d.author} 的个人空间` : `${d.author} 的主页`, ...ext }, h('img', { src: d.face ? `${d.face}@80w_80h_1c.webp` : '', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })),
     h('div', { class: 'dy-by-b' },
-      h('a', { class: 'dy-by-name', href: `https://space.bilibili.com/${d.mid}`, ...ext }, d.author),
+      h('a', { class: 'dy-by-name', href: d.authorUrl, ...ext }, d.author),
       h('div', { class: 'dy-eyebrow' }, h('span', {}, d.ts ? fmtAgo(d.ts) : d.time), h('span', { class: 'dy-kind' }, kindLabel(d)), badgeEl())),
     open()) : null;
   const el = h('article', { class: withAuthor ? 'dy with-by' : 'dy' },
