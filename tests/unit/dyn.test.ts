@@ -81,13 +81,19 @@ describe('动态正文与表情', () => {
     const dyn = (a: object, dynamic: object = { desc: { text: '今晚更新' } }) =>
       toDyn({ id_str: '900001', type: 'DYNAMIC_TYPE_PGC', modules: { module_author: a, module_dynamic: dynamic } })!;
     const pgc = { title: '第 1 话', jump_url: '//www.bilibili.com/bangumi/play/ep1', cover: '' };
-    expect(dyn({ mid: 1171670, name: '镇魂街 第五季', type: 'AUTHOR_TYPE_PGC', jump_url: '//www.bilibili.com/bangumi/play/ss43083' }).authorUrl).toBe('https://www.bilibili.com/bangumi/play/ss43083');
+    expect(dyn({ mid: 1171670, name: '镇魂街 第五季', type: 'AUTHOR_TYPE_PGC', jump_url: '//www.bilibili.com/bangumi/play/ss119021' }).authorUrl).toBe('https://www.bilibili.com/bangumi/play/ss119021');
     // 没给 jump_url 时退到卡片的剧集地址，再没有才退到 mid 的个人空间
     expect(dyn({ mid: 1171670, type: 'AUTHOR_TYPE_PGC' }, { major: { pgc } }).authorUrl).toBe('https://www.bilibili.com/bangumi/play/ep1');
     expect(dyn({ mid: 1171670, type: 'AUTHOR_TYPE_PGC' }).authorUrl).toBe('https://space.bilibili.com/1171670');
     expect(dyn({ mid: 1171670, type: 'AUTHOR_TYPE_PGC', jump_url: 'javascript:alert(1)' }).authorUrl).toBe('https://space.bilibili.com/1171670');
+    for (const jump_url of ['javascript:alert(1)', 'https://user@www.bilibili.com/bangumi/play/ss119021', '://', 42, '//space.bilibili.com/1171670?from=feed']) {
+      expect(dyn({ mid: 1171670, type: 'AUTHOR_TYPE_PGC', jump_url }, { major: { pgc } }).authorUrl).toBe('https://www.bilibili.com/bangumi/play/ep1');
+    }
+    expect(dyn({ mid: 1171670, type: 'AUTHOR_TYPE_PGC' }, { major: { pgc: { ...pgc, jump_url: 'file:///tmp/ep1' } } }).authorUrl).toBe('https://space.bilibili.com/1171670');
+    expect(dyn({ mid: 1171670, type: 'AUTHOR_TYPE_PGC' }, { major: { common: pgc } }).authorUrl).toBe('https://space.bilibili.com/1171670');
     // 真实接口里普通 UP 的 jump_url 指向自己空间的动态页，保持进空间首页
     expect(dyn({ mid: 1, name: '动画魂-Anitama', type: 'AUTHOR_TYPE_NORMAL', jump_url: '//space.bilibili.com/1/dynamic' }).authorUrl).toBe('https://space.bilibili.com/1');
+    expect(dyn({ mid: 1, type: 'AUTHOR_TYPE_NORMAL', jump_url: 'http://space.bilibili.com/1?from=feed#dynamic' }).authorUrl).toBe('https://space.bilibili.com/1');
     expect(toDyn(item())!.authorUrl).toBe('https://space.bilibili.com/1');
   });
   it('保留正文、换行和原始 GIF 表情地址', () => {

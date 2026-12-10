@@ -109,11 +109,14 @@ export function toDyn(it: any): Dyn | null {
     out.link = { title: lk.title ?? '', cover: https(lk.cover), desc: lk.desc ?? lk.sub_title ?? lk.label ?? '', url: https(lk.jump_url), kind };
     if (out.link.url) out.url = out.link.url;
   }
-  // 剧集作者不是普通账号（例如所有剧集共用 mid 1171670，进个人空间会落到无关用户）。接口的 jump_url 是作者的真实去向；
-  // 普通 UP 的 jump_url 指向自己的空间，保持进空间首页。剧集作者没给 jump_url 时退到卡片的剧集地址。
-  const authorJump = https(a.jump_url) || (a.type === 'AUTHOR_TYPE_PGC' ? out.link?.url ?? '' : '');
-  const ownSpace = out.authorUrl;
-  if (authorJump && authorJump !== ownSpace && !authorJump.startsWith(`${ownSpace}/`)) out.authorUrl = authorJump;
+  // 普通 UP 保持进自己的空间首页，剧集作者缺少有效主页时使用卡片的剧集地址。
+  const authorJump = https(a.jump_url);
+  const authorTarget = authorJump ? new URL(authorJump) : undefined;
+  const ownPath = `/${out.mid}`;
+  const pointsToOwnSpace = authorTarget?.origin === 'https://space.bilibili.com'
+    && (authorTarget.pathname === ownPath || authorTarget.pathname.startsWith(`${ownPath}/`));
+  if (authorJump && !pointsToOwnSpace) out.authorUrl = authorJump;
+  else if (a.type === 'AUTHOR_TYPE_PGC') out.authorUrl = https(major.pgc?.jump_url) || out.authorUrl;
   const ugc = d.additional?.ugc;
   const ugcUrl = https(ugc?.jump_url);
   if (/^https:\/\//.test(ugcUrl)) {

@@ -43,6 +43,10 @@ jobs:
           node tests/dynamic-reply-pictures.mjs
           node tests/dynamic-inline-reply.mjs
           node tests/dynamic-composer-extension.mjs
+      - name: Dynamic feed author destinations
+        run: node tests/dynamic-pgc-author.mjs
+        env:
+          SMOKE_OUT: smoke-artifacts/dynamic-pgc-author
       - name: Folder pocket optics and cover-independent labels
         run: node tests/folder-pocket.mjs
         env:
