@@ -21,6 +21,8 @@ export interface DynReserve {
 }
 export interface Dyn {
   id: string; type: string; author: string; face: string; mid: BiliId; ts: number; time: string;
+  /** 点头像 / 名字去哪：普通 UP 是个人空间；剧集、合集等作者不是普通账号，取接口的 module_author.jump_url */
+  authorUrl: string;
   text: string; richText?: DynText[]; title?: string;
   video?: { bvid: string; title: string; cover: string; dur: string; play: string; danmaku?: string; desc: string; ad?: boolean };
   pics: string[];
@@ -63,6 +65,7 @@ export function toDyn(it: any): Dyn | null {
   });
   const out: Dyn = {
     id: it.id_str, type: it.type, author: a.name ?? '', face: https(a.face), mid: a.mid ?? 0, ts: a.pub_ts ?? 0, time: a.pub_time ?? '',
+    authorUrl: `https://space.bilibili.com/${a.mid ?? 0}`,
     text, richText: nodes.length && nodes.map((n) => n.text).join('').trim() === text ? nodes : undefined,
     title: opus?.title || undefined, pics: [],
     stat: { comment: s.comment?.count ?? 0, forward: s.forward?.count ?? 0, like: s.like?.count ?? 0 },
@@ -106,6 +109,11 @@ export function toDyn(it: any): Dyn | null {
     out.link = { title: lk.title ?? '', cover: https(lk.cover), desc: lk.desc ?? lk.sub_title ?? lk.label ?? '', url: https(lk.jump_url), kind };
     if (out.link.url) out.url = out.link.url;
   }
+  // 剧集作者不是普通账号（例如所有剧集共用 mid 1171670，进个人空间会落到无关用户）。接口的 jump_url 是作者的真实去向；
+  // 普通 UP 的 jump_url 指向自己的空间，保持进空间首页。剧集作者没给 jump_url 时退到卡片的剧集地址。
+  const authorJump = https(a.jump_url) || (a.type === 'AUTHOR_TYPE_PGC' ? out.link?.url ?? '' : '');
+  const ownSpace = out.authorUrl;
+  if (authorJump && authorJump !== ownSpace && !authorJump.startsWith(`${ownSpace}/`)) out.authorUrl = authorJump;
   const ugc = d.additional?.ugc;
   const ugcUrl = https(ugc?.jump_url);
   if (/^https:\/\//.test(ugcUrl)) {
