@@ -74,6 +74,7 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
   let disposed = false;
 
   const ROW_SEL = '.suggest-item, .trending-item';
+  const ACTIVE_ROW_SEL = `:is(${ROW_SEL}):is(.active, .is-focus, :focus)`;
   const offsetIn = (el: HTMLElement, ancestor: HTMLElement) => {
     let x = 0, y = 0;
     let cur: HTMLElement | null = el;
@@ -163,7 +164,7 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
       glass.dataset.open = 'true';
       wrap.setAttribute('data-ms-panel-open', 'true');
     }
-    const focused = panel.querySelector<HTMLElement>('.suggest-item.is-focus, .trending-item.is-focus, .suggest-item:focus, .trending-item:focus');
+    const focused = panel.querySelector<HTMLElement>(ACTIVE_ROW_SEL);
     const target = focused || (hoveredItem && panel.contains(hoveredItem) ? hoveredItem : null);
     placeHighlight(target, panel);
   };
@@ -183,7 +184,7 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
   const onPointerLeave = () => {
     hoveredItem = null;
     if (!activePanel) { hideHighlight(); return; }
-    const focused = activePanel.querySelector<HTMLElement>('.suggest-item.is-focus, .trending-item.is-focus, .suggest-item:focus, .trending-item:focus');
+    const focused = activePanel.querySelector<HTMLElement>(ACTIVE_ROW_SEL);
     placeHighlight(focused, activePanel);
   };
   const onFocusIn = (e: Event) => {
@@ -194,6 +195,14 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
       schedule();
     }
   };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229 || glass.dataset.open !== 'true') return;
+    const field = e.target;
+    if (!(field instanceof HTMLInputElement) || !field.matches('.search-input-el')) return;
+    e.preventDefault();
+    // 离焦交给原生组件关闭联想，同时保留查询词。
+    field.blur();
+  };
 
   const panelRo = new ResizeObserver(schedule);
   panelRo.observe(wrap);
@@ -202,6 +211,7 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
   wrap.addEventListener('pointerover', onPointerOver);
   wrap.addEventListener('pointerleave', onPointerLeave);
   wrap.addEventListener('focusin', onFocusIn);
+  wrap.addEventListener('keydown', onKeyDown);
   wrap.addEventListener('keyup', schedule);
   window.addEventListener('resize', schedule, { passive: true });
   schedule();
@@ -214,6 +224,7 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
     wrap.removeEventListener('pointerover', onPointerOver);
     wrap.removeEventListener('pointerleave', onPointerLeave);
     wrap.removeEventListener('focusin', onFocusIn);
+    wrap.removeEventListener('keydown', onKeyDown);
     wrap.removeEventListener('keyup', schedule);
     window.removeEventListener('resize', schedule);
     wrap.removeAttribute('data-ms-panel-open');

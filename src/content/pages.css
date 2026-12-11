@@ -603,10 +603,10 @@ html.margin-search .search-panel .suggest-item::after {
   color: var(--m-muted); font: 500 11px/1 var(--m-mono, monospace);
   transition: opacity .15s ease-out, transform .18s cubic-bezier(.22, 1, .36, 1);
 }
-html.margin-search .search-panel .suggest-item:is(:hover, .is-focus, :focus)::before { background-color: var(--m-ink); }
-html.margin-search .search-panel .suggest-item:is(:hover, .is-focus, :focus)::after { opacity: .62; transform: translate3d(0, -50%, 0); }
-html.margin-search .search-input-wrap:not([data-ms-panel-open="true"]) .search-panel .suggest-item:is(:hover, .is-focus) { background: var(--m-chip) !important; }
-html.margin-search .search-input-wrap[data-ms-panel-open="true"] .search-panel .suggest-item:is(:hover, .is-focus, :focus) { background: transparent !important; }
+html.margin-search .search-panel .suggest-item:is(:hover, .active, .is-focus, :focus)::before { background-color: var(--m-ink); }
+html.margin-search .search-panel .suggest-item:is(:hover, .active, .is-focus, :focus)::after { opacity: .62; transform: translate3d(0, -50%, 0); }
+html.margin-search .search-input-wrap:not([data-ms-panel-open="true"]) .search-panel .suggest-item:is(:hover, .active, .is-focus) { background: var(--m-chip) !important; }
+html.margin-search .search-input-wrap[data-ms-panel-open="true"] .search-panel .suggest-item:is(:hover, .active, .is-focus, :focus) { background: transparent !important; }
 html.margin-search .search-panel .suggest_high_light, html.margin-search .search-panel em {
   color: color-mix(in srgb, var(--margin-primary, var(--m-accent)) 88%, #000 12%) !important;
   font-style: normal !important; font-weight: 600 !important;
@@ -665,7 +665,7 @@ html.margin-search .search-panel .trending-item {
   height: 36px !important; padding: 0 10px !important; border-radius: var(--ms-p-trend-r) !important;
   background: transparent !important; color: var(--m-ink) !important; cursor: pointer;
 }
-html.margin-search .search-input-wrap[data-ms-panel-open="true"] .search-panel .trending-item:is(:hover, .is-focus, :focus) { background: transparent !important; }
+html.margin-search .search-input-wrap[data-ms-panel-open="true"] .search-panel .trending-item:is(:hover, .active, .is-focus, :focus) { background: transparent !important; }
 html.margin-search .search-panel .trendings-rank {
   flex: none; width: 18px !important; text-align: center;
   font: 600 12px/1 var(--m-mono, monospace) !important; font-variant-numeric: tabular-nums;
