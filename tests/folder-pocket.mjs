@@ -18,7 +18,6 @@ const folders = [
 ];
 // A comb provides measurable edges: brightness alone cannot shift their x positions.
 const comb = '<svg xmlns="http://www.w3.org/2000/svg" width="728" height="592"><defs><pattern id="p" width="28" height="28" patternUnits="userSpaceOnUse" patternTransform="rotate(-22)"><rect width="28" height="28" fill="#1c3f51"/><path d="M0 0h11v28H0z" fill="#f3df9b"/></pattern></defs><rect width="728" height="592" fill="url(#p)"/></svg>';
-const frame = i => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 544 368"><rect width="544" height="368" fill="${['#b4a78c', '#93afa5', '#a3b7be', '#bba191'][i]}"/><path d="M0 180l86 -29 48 12 127 -51 92 35 68 -21 123 47v120H0z" fill="#577a79"/><path d="M0 220q70 -18 148 -2t180 -3 216 -11v164H0z" fill="#32595e"/></svg>`;
 const profile = mkdtempSync(join(tmpdir(), 'margin-folder-pocket-'));
 const context = await chromium.launchPersistentContext(profile, {
   ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
@@ -36,10 +35,7 @@ try {
       id: 1000 + i, bvid: 'BV1mock0000' + i, type: 2, attr: 0, title: '海岸采样 ' + (i + 1), cover: src + `/frame-${i}.jpg`, duration: 80, upper: { mid: 1, name: '离线样本' },
     })) } };
   });
-  await context.route(src + '/**', r => {
-    const i = /\/frame-(\d)\./.exec(r.request().url());
-    return r.fulfill({ contentType: 'image/svg+xml', body: i ? frame(Number(i[1])) : diagnostic && !r.request().url().includes('/art-control') ? comb : cover });
-  });
+  await context.route(src + '/**', r => r.fulfill({ contentType: 'image/svg+xml', body: diagnostic ? comb : cover }));
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const page = context.pages()[0];
   report.browser = await page.evaluate(() => navigator.userAgent);
@@ -58,7 +54,7 @@ try {
     await page.evaluate(() => dispatchEvent(new Event('margin:open-fav', { cancelable: true })));
     const dialog = page.getByRole('dialog', { name: '收藏夹', exact: true });
     await dialog.locator('.gf-root[data-id="101"][data-entered]').waitFor();
-    if (!diagnostic) await dialog.locator('.gf-root[data-id="101"] .gf-tilt > .gf-files img').nth(3).waitFor();
+    if (!diagnostic) await dialog.locator('.gf-root[data-id="101"] canvas.gf-sheet-art[data-ready]').nth(1).waitFor({ state: 'attached' });
     return dialog;
   };
   const raster = async stage => (await stage.screenshot({ scale: 'css', animations: 'disabled' })).toString('base64');
@@ -105,29 +101,32 @@ try {
   await settings('soft');
   const dialog = await openDrawer();
   const file = dialog.locator('.gf-root[data-id="101"]'), stage = file.locator('.gf-stage');
-  await file.locator('.gf-back > img').first().evaluate(img => img.decode());
-  // Calibrate with no video previews: only the actual folder photo can produce the shifted edges.
-  check('drawer calibration uses the real cover with no preview leaves', await file.locator('.gf-tilt > .gf-files img').count() === 0);
+  const frost = file.locator('.gf-frost'), optical = () => frost.evaluate(el => getComputedStyle(el).backdropFilter);
+  const backArt = file.locator('.gf-back canvas[data-ready]');
+  await backArt.waitFor();
+  // Sharp stripes in the real back layer make blur verifiable in the browser's pixels.
+  await backArt.evaluate(canvas => {
+    const ctx = canvas.getContext('2d');
+    for (let x = 0; x < canvas.width; x += 8) {
+      ctx.fillStyle = x % 16 ? '#092344' : '#f7a149';
+      ctx.fillRect(x, 0, 8, canvas.height);
+    }
+  });
+  check('drawer calibration uses one back canvas with no preview leaves', await file.locator('canvas').count() === 1 && await file.locator('.gf-sheet').count() === 0);
   await waitSettings('soft');
-  const still = await raster(stage);
-  await settings('liquid'); await waitSettings('liquid');
-  const liquid = await raster(stage);
-  writeFileSync(join(out, 'calibration-soft.png'), Buffer.from(still, 'base64'));
-  writeFileSync(join(out, 'calibration-liquid.png'), Buffer.from(liquid, 'base64'));
+  const frosted = await raster(stage);
+  await frost.evaluate(el => { el.style.backdropFilter = 'none'; });
+  const unblurred = await raster(stage);
+  await frost.evaluate(el => { el.style.removeProperty('backdrop-filter'); });
+  writeFileSync(join(out, 'backdrop-frosted.png'), Buffer.from(frosted, 'base64'));
+  writeFileSync(join(out, 'backdrop-unblurred.png'), Buffer.from(unblurred, 'base64'));
+  const delta = report.pixels.drawer = await drawerBands(unblurred, frosted);
+  console.log('drawer frost A/B', JSON.stringify(delta));
+  check('the continuous face samples the back across both levels and below the rim', [delta.leftFold, delta.fold, delta.belowFold].every(s => s.changed > 30));
+  check('the exposed back and the notch outside the face stay clear', delta.exposed.peak <= 2 && delta.aboveNotch.peak <= 2);
+  check('the tint softens the effect toward the name and count', delta.foot.mean < delta.belowFold.mean);
 
-  const delta = report.pixels.drawer = await drawerBands(still, liquid);
-  console.log('drawer optical A/B', JSON.stringify(delta));
-  check('liquid visibly displaces actual cover detail on both levels of the stepped rim', [delta.leftFold, delta.fold].every(s => s.edgeShiftedRows >= 2 && s.changed > 30));
-
-  // Moving between compositing paths can change gradient dither by one or two RGB levels.
-  check('the exposed cover and lower name/count plate stay unchanged by the lens', delta.foot.peak <= 2 && delta.exposed.peak <= 2);
-
-  check('no rectangular optical tile across the clear area above the lower right lip', delta.aboveNotch.peak <= 2);
-  check('the translucent shoulder immediately below the fold is not refracted', delta.belowFold.peak <= 2);
-  await file.locator('.gf-back > img').evaluate(async (img, url) => { img.src = url; await img.decode(); }, src + '/art-control.jpg');
-  const change = report.pixels.coverSwap = await drawerBands(liquid, await raster(stage));
-  check('changing the actual photo changes the exposed cover, not the lower name/count background', change.exposed.changed > 100 && change.foot.peak <= 2);
-
+  await settings('liquid');
   await page.goto('https://space.bilibili.com/1/favlist');
   const spaceCard = page.locator('.sp-collection').filter({ has: page.getByRole('button', { name: '打开' + longTitle, exact: true }) });
   const spaceCover = spaceCard.locator('.cover');
@@ -145,14 +144,13 @@ try {
   await settings('liquid', 'light');
   await openDrawer();
   const blank = dialog.locator('.gf-root[data-id="202"]');
-  await Promise.all((await file.locator('.gf-tilt > .gf-files img').all()).map(el => el.evaluate(img => img.decode())));
-  await blank.locator('canvas.gf-art[data-ready]').waitFor();
-  check('only the original folder photo and four actual fan leaves are mounted', await file.locator('img').count() === 5);
-  check('one visible generated cover (not a duplicate) for a folder with no cover', await blank.locator('canvas').count() === 1 && await blank.locator('img').count() === 0);
+  check('the folder uses generated artwork and alternates textured and lined paper', await file.locator('.gf-sheet').count() === 4
+    && await file.locator('canvas.gf-sheet-art[data-ready]').count() === 2 && await file.locator('.gf-sheet .gf-lines').count() === 2
+    && await file.locator('img').count() === 0 && await file.locator('.gf-back canvas[data-ready]').count() === 1);
+  check('a coverless folder uses the neutral back with no image or hidden canvas', await blank.locator('canvas,img').count() === 0);
   check('the two cards share optics; no per-card filter nodes', await dialog.locator('filter').count() === 0 && await page.locator('#margin-root #gf-prism').count() === 1);
   for (const theme of ['light', 'dark']) {
     await settings('liquid', theme); await waitSettings('liquid', theme);
-    await file.locator('.gf-back img').evaluate(img => img.decode());
     await stage.screenshot({ path: join(out, `coast-${theme}.png`) });
     await dialog.screenshot({ path: join(out, `drawer-${theme}.png`) });
     const text = await file.evaluate(card => {
@@ -162,22 +160,21 @@ try {
     });
     check(`${theme}: a common long CJK title fits the plate without colliding with count or more`, text.fits && text.separated && text.label.includes(longTitle));
   }
-  const lip = file.locator('.gf-lip'), optical = () => lip.evaluate(el => getComputedStyle(el).backdropFilter);
   check('the full folder name is available on the pointer target, not just the inert label', await file.locator('.gf-hit').getAttribute('title') === longTitle);
-  for (const glass of ['soft', 'flat']) {
-    await settings(glass); await waitSettings(glass);
-    check(`${glass} never applies an optical filter to the cover`, await optical() === 'none');
-    if (glass === 'flat') check('flat uses a solid face without its transparent shoulder', await file.locator('.gf-plate').evaluate(el => getComputedStyle(el).maskImage === 'none'));
-  }
+  await settings('soft'); await waitSettings('soft');
+  check('soft glass uses the same full-face blur', (await optical()).includes('blur(22px)'));
+  await settings('flat'); await waitSettings('flat');
+  check('flat uses a solid face under the same silhouette', await optical() === 'none'
+    && await frost.evaluate(el => getComputedStyle(el).backgroundImage === 'none' && getComputedStyle(el).maskImage.includes('gf-frost-mask')));
   await settings('liquid', 'light', { uiEffects: false }); await waitSettings('liquid');
   await page.locator('#margin-root .app.margin-ui-still').waitFor();
-  check('turning off UI effects disables refraction', await optical() === 'none');
+  check('turning off UI effects disables glass sampling', await optical() === 'none');
   await settings('liquid'); await page.locator('#margin-root .app:not(.margin-ui-still)').waitFor();
   const cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
-  check('reduced transparency selects the opaque, unfiltered face', await optical() === 'none' && await file.locator('.gf-plate').evaluate(el => getComputedStyle(el).maskImage === 'none'));
+  check('reduced transparency selects the opaque, unfiltered face', await optical() === 'none' && await frost.evaluate(el => getComputedStyle(el).backgroundImage === 'none'));
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  check('restoring the preference re-enables only the liquid lip', (await optical()).includes('gf-prism'));
+  check('restoring the preference re-enables the continuous frosted face', (await optical()).includes('blur(22px)'));
 
   const hit = file.locator('.gf-hit'), key = file.locator('.gf-key');
   const fanPose = () => file.evaluate(card => {

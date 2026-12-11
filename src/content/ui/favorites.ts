@@ -3,7 +3,7 @@ import { collectedFolders, createFolder, deleteFolder, folderPlayUrl, folderUrl,
 import { videoCard, skeleton, cardData } from './card';
 import { h, icon, ICONS, revealInContainer } from '../dom';
 import { glassFolder, type GFFile, type GlassFolderApi } from './glass-folder';
-import type { ArtPreset } from './folder-art';
+import { hashString, type ArtPreset } from './folder-art';
 import type { Video } from '../api/feed';
 import { createSheet, type Sheet } from './sheet';
 import type { FilterRuntime } from '../filter-runtime';
@@ -361,9 +361,9 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     if (!entry) return;
     const paint = () => {
       const visible = filter ? entry.raw.filter((v) => filter.allows(targetOfVideo(v))) : entry.raw;
-      const files: GFFile[] = visible.slice(0, 4).reverse().map((v) => ({
+      const files: GFFile[] = visible.slice(0, 4).reverse().map((v, index) => ({
         name: v.title, meta: v.duration ? mmss(v.duration) : undefined,
-        image: v.cover ? `${v.cover}@544w_368h_1c.webp` : undefined, art: v.cover ? undefined : ARTS[Number(BigInt(v.mid) % BigInt(ARTS.length))],
+        art: index % 2 === 0 ? ARTS[hashString(v.bvid) % ARTS.length] : undefined,
         href: `https://www.bilibili.com/video/${v.bvid}`,
       }));
       entry.gf.setFiles(files);
@@ -374,15 +374,12 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     else paint();
   };
 
-  /** 玻璃文件夹（按 21st「Glass Folder Cards」源码原生移植）：
-   *  后板是收藏夹封面（没有封面就生成液态纹理），口袋里是最近收藏的 4 个视频，
-   *  点开后视频扇形升起、可直接点进去；··· 菜单里是查看全部 / 在 B 站打开 */
+  /** 作者演示中的纹理后板与素面后板，袋内的纸张保留真实视频链接。 */
   function folderCard(f: Folder, i: number): HTMLElement {
     const gf = glassFolder({
       label: f.title,
       meta: `${f.count} 个视频`,
-      image: f.cover ? `${f.cover}@728w_592h_1c.webp` : undefined,
-      art: ARTS[Number(BigInt(f.id) % BigInt(ARTS.length))],
+      art: f.cover ? ARTS[Number(BigInt(f.id) % BigInt(ARTS.length))] : 'none',
       seed: Number(BigInt(f.id) % 997n),
       width: 236,
       appearDelay: i < 3 ? i * 40 : 0,

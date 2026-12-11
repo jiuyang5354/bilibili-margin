@@ -1,7 +1,7 @@
 /**
  * 玻璃文件夹 —— 按 21st「Glass Folder Cards」源码原生移植（无 React）。
  *
- * 三层：后板（封面或生成的纹理）→ 真实视频扇页 → 窄折射袋沿与实底文字板。
+ * 三层：后板（液态纹理或素面）→ 带真实视频链接的纸张 → 透色磨砂前袋。
  * - 静止：合上，视频只露出一点顶边
  * - 悬停 / 聚焦：前板沿底边铰链前倾，视频从口袋里略微升起
  * - 打开（点击 / Enter / Space）：前板继续前倒，视频升起并扇形展开，每张都能点
@@ -10,15 +10,14 @@
  */
 import { fanSlot, hashString, paint, recipeOf, rng, type ArtPreset } from './folder-art';
 import { h, icon, ICONS } from '../dom';
-import { ensureFolderPocket, FOLDER_BACK, folderPocketLayers } from './folder-pocket';
+import { ensureFolderPocket, FOLDER_BACK, FOLDER_FACE } from './folder-pocket';
 import { uiReducedMotion as reducedMotion } from '../motion';
 
-export interface GFFile { name: string; meta?: string; image?: string; art?: ArtPreset; href?: string }
+export interface GFFile { name: string; meta?: string; art?: ArtPreset; href?: string }
 export interface GFMenuItem { label: string; onSelect?: () => void; danger?: boolean }
 export interface GFOptions {
   label: string;
   meta?: string;
-  image?: string;
   art?: ArtPreset | 'none';
   seed?: number;
   files?: GFFile[];
@@ -83,17 +82,17 @@ export function glassFolder(o: GFOptions): GlassFolderApi {
   const stage = h('div', { class: 'gf-stage', style: `transform:translateY(${HEADROOM * k}px) scale(${k})` });
   const tilt = h('div', { class: 'gf-tilt' });
 
-  // 后板与封面
+  // 后板与液态纹理
   const back = h('div', { class: 'gf-back', style: `clip-path:path('${FOLDER_BACK}')`, 'aria-hidden': 'true' });
-  if (o.image) back.append(h('img', { class: 'gf-art', src: o.image, alt: '', width: W + 24, height: H + 24, draggable: 'false', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }));
-  else if (o.art && o.art !== 'none') back.append(artCanvas(o.art, o.seed ?? 3, W + 24, H + 24, density, 0, 'gf-art', pendingArt));
+  if (o.art && o.art !== 'none') back.append(artCanvas(o.art, o.seed ?? 3, W + 24, H + 24, density, 0, 'gf-art', pendingArt));
   back.append(h('div', { class: 'gf-back-sheen' }));
 
-  // 袋面和原有操作键分别渲染，折射不会碰到文字或改变点击区域。
+  // 单独遮罩磨砂层，前袋的边线和控制仍独立于背景模糊。
   const hit = h('button', { type: 'button', class: 'gf-hit', title: o.label, 'aria-expanded': 'false' }) as HTMLButtonElement;
   const metaEl = h('span', { class: 'gf-meta' });
   const front = h('div', { class: 'gf-front' },
-    ...folderPocketLayers(),
+    h('div', { class: 'gf-frost', 'aria-hidden': 'true' }, h('div', { class: 'gf-spec' })),
+    svg('gf-rim gf-front-rim gf-frost-rim', W, 198, FOLDER_FACE),
     hit,
     h('div', { class: 'gf-label' }, h('span', { class: 'gf-title' }, o.label), metaEl),
   );
@@ -115,7 +114,7 @@ export function glassFolder(o: GFOptions): GlassFolderApi {
   stage.append(tilt);
   root.append(stage);
 
-  // 仅移动真实封面；袋沿自然采样它背后的当前画面。
+  // 前袋采样背后的纹理和纸张，无需复制画布。
   const artEl = back.querySelector<HTMLElement>('.gf-art');
   function paintVisibleArt() {
     for (const [canvas, start] of pendingArt) {
@@ -175,17 +174,14 @@ export function glassFolder(o: GFOptions): GlassFolderApi {
     const visible = files.slice(start);
     filesEl.replaceChildren(...visible.map((file, v) => {
       const jitter = rng(hashString(file.name) + start + v);
-      const picture = !!(file.art || file.image);
       const inner: (Node | null)[] = [
-        file.image
-          ? h('img', { class: 'gf-sheet-art', src: file.image, alt: '', width: SHEET_W, height: SHEET_H, draggable: 'false', loading: 'lazy', referrerpolicy: 'no-referrer' })
-          : file.art
-            ? artCanvas(file.art, hashString(file.name) % 997, SHEET_W, SHEET_H, Math.min(density, 1.25), 1, 'gf-sheet-art', pendingArt)
-            : h('span', { class: 'gf-lines', 'aria-hidden': 'true' }, ...[86, 92, 64, 88, 42].map((w) => h('i', { style: `width:${w}%` }))),
+        file.art
+          ? artCanvas(file.art, hashString(file.name) % 997, SHEET_W, SHEET_H, Math.min(density, 1.25), 1, 'gf-sheet-art', pendingArt)
+          : h('span', { class: 'gf-lines', 'aria-hidden': 'true' }, ...[86, 92, 64, 88, 42].map((w) => h('i', { style: `width:${w}%` }))),
         h('span', { class: 'gf-sheet-head' }, h('span', { class: 'gf-sheet-name' }, file.name), file.meta ? h('span', { class: 'gf-sheet-meta' }, file.meta) : null),
       ];
       const style = `--gf-slot:${fanSlot(v, visible.length)};--gf-depth:${visible.length - 1 - v};--gf-jx:${((jitter() - 0.5) * 10).toFixed(2)}px;--gf-jr:${((jitter() - 0.5) * 3.2).toFixed(2)}deg;z-index:${v + 1}${first ? `;animation-delay:${0.1 + v * 0.09}s` : ''}`;
-      const cls = `gf-sheet${picture ? ' gf-sheet--art' : ''}${first ? ' gf-sheet--drop' : ''}`;
+      const cls = `gf-sheet${file.art ? ' gf-sheet--art' : ''}${first ? ' gf-sheet--drop' : ''}`;
       const sel = () => o.onFileSelect?.(file, start + v);
       const el = file.href
         ? h('a', { class: cls, style, href: file.href, target: '_blank', rel: 'noopener', title: file.name, onclick: sel }, ...inner)

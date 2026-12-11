@@ -16,7 +16,7 @@ const results = [], errors = [];
 try {
   await installMocks(context, address => {
     if (address.includes('/fav/folder/created/list')) return { code: 0, data: { list: Array.from({ length: 50 }, (_, i) => ({
-      id: 60000 + i, title: `收藏 ${i}`, media_count: 0, attr: 2, cover: '',
+      id: 60000 + i, title: `收藏 ${i}`, media_count: 0, attr: 2, cover: 'https://i0.hdslb.com/folder.jpg',
     })) } };
     if (address.includes('/fav/resource/list')) return { code: 0, data: { medias: [], has_more: false } };
     return null;
@@ -77,6 +77,6 @@ try {
   assert.deepEqual(errors, []);
   console.log(JSON.stringify(results));
 } finally {
-  writeFileSync(join(out, 'report.json'), JSON.stringify({ results, errors, scope: 'Isolated Chromium with 50 empty-cover folders; CPU work and allocations, not physical GPU FPS.' }, null, 2));
+  writeFileSync(join(out, 'report.json'), JSON.stringify({ results, errors, scope: 'Isolated Chromium with 50 textured folders; CPU work and allocations, not physical GPU FPS.' }, null, 2));
   await context.close();
 }
