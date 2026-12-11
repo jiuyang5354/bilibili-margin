@@ -18,7 +18,7 @@
   isolation: isolate;
 }
 
-.gf-root:hover, .gf-root:focus-within { --gf-hinge: .86; --gf-lift: -96px; --gf-spread: 16px; --gf-fan: 3.2deg; --gf-stack: 30px; }
+.gf-root:hover, .gf-root:focus-within { --gf-hinge: .95; --gf-lift: -34px; --gf-spread: 8px; --gf-fan: 1.4deg; --gf-stack: 10px; }
 /* 扇形收窄：最外侧那张转完也不越过文件夹左右边，不压到旁边的卡 */
 .gf-root[data-open] { --gf-hinge: .86; --gf-lift: -96px; --gf-spread: 16px; --gf-fan: 3.2deg; --gf-stack: 30px; }
 

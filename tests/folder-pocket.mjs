@@ -180,7 +180,24 @@ try {
   check('restoring the preference re-enables only the liquid lip', (await optical()).includes('gf-prism'));
 
   const hit = file.locator('.gf-hit'), key = file.locator('.gf-key');
-  await hit.focus(); await page.keyboard.press('Enter');
+  const fanPose = () => file.evaluate(card => {
+    const style = getComputedStyle(card);
+    return { hinge: Number(style.getPropertyValue('--gf-hinge')), lift: parseFloat(style.getPropertyValue('--gf-lift')) };
+  });
+  await page.mouse.move(0, 0);
+  const closedPose = await fanPose();
+  await hit.hover();
+  const previewPose = await fanPose();
+  check('hover previews the stack while its video links remain inert', await hit.getAttribute('aria-expanded') === 'false'
+    && await file.locator('.gf-files').evaluate(el => el.inert)
+    && closedPose.hinge > previewPose.hinge && closedPose.lift > previewPose.lift);
+  await page.mouse.move(0, 0);
+  check('moving away restores the closed pose', (await fanPose()).hinge === closedPose.hinge);
+  await hit.focus();
+  check('keyboard focus shows the same preview as hover', (await fanPose()).lift === previewPose.lift);
+  await page.keyboard.press('Enter');
+  const openPose = await fanPose();
+  check('activation opens the fan beyond its hover preview', previewPose.hinge > openPose.hinge && previewPose.lift > openPose.lift);
   check('Enter expands the fan and exposes the actual links', await hit.getAttribute('aria-expanded') === 'true' && !await file.locator('.gf-files').evaluate(el => el.inert));
   await page.keyboard.press('Tab');
   check('a real video link takes keyboard focus in the expanded fan', await file.locator('a.gf-sheet:focus-visible').count() === 1);

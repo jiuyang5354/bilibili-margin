@@ -24,7 +24,7 @@ Interactions were independently implemented in native TypeScript and CSS after s
 
 Adapted component references include:
 
-- **Glass Folder Cards:** React-to-native-TypeScript adaptation with liquid texture generation, fan-out, menus, and entrance assembly, connected to Bilibili favorites and recent thumbnails.
+- **Glass Folder Cards** adapts Kedhareswer Naidu’s [Glassmorphism Folder Cards](https://21st.dev/@kedhareswer/components/glass-folder-cards) (MIT). The project retains the [initial React-to-native-TypeScript port](https://github.com/jiuyang5354/bilibili-margin/blob/f36baa0041118cb7dc8f81ed38bcf951c369e178/src/content/ui/glass-folder.ts), with `src/content/styles.css` and `src/content/ui/folder-art.ts` at the same revision. The back shows the Bilibili folder cover, and the pocket holds up to four recent video previews.
 - **Sun Moon Theme Toggle:** Web Animations arc keyframes with reversal when clicked midway.
 - **Expandable Tabs:** native CSS transitions adapting the original spring expansion.
 - **Command Palette** by rafa-porto: Raycast-style search and commands; a two-column layout was added in v0.10.
