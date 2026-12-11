@@ -8,7 +8,7 @@ Entries are grouped according to [Keep a Changelog](https://keepachangelog.com/e
 
 ### Fixed
 
-- Favorites folders lean gently on hover and fully fan out on click. Keyboard focus previews the stack, and Enter or Space expands it.
+- Favorites folders lean gently on hover and keyboard focus. With direct opening disabled, click or press Enter or Space to fan out the videos.
 
 ## [v0.7.50](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.50) · 2026-12-10 · Development preview
 

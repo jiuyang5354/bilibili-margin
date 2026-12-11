@@ -386,7 +386,7 @@ for (const theme of THEMES) {
         if(r.columns!==n||r.folders.some(f=>f.right>r.right+1))miss.push(`${n} columns overflow: ${JSON.stringify(r)}`);
       }
       const folder=page.locator(`${root} .gf-root`).first();await folder.locator('.gf-hit').hover();await sleep(400);
-      if(await folder.evaluate(e=>getComputedStyle(e).getPropertyValue('--gf-lift').trim())!=='-96px')miss.push('hover did not use full expansion');
+      if(await folder.evaluate(e=>getComputedStyle(e).getPropertyValue('--gf-lift').trim())!=='-34px')miss.push('hover did not use the shallow preview');
       await folder.locator('.gf-key--more').click();
       if(!await page.getByRole('menuitem',{name:'查看全部视频',exact:true}).isVisible())miss.push('plain-dot menu unavailable');
       await page.keyboard.press('Escape');await folder.locator('.gf-hit').click();await page.locator(`${root} .fav-grid .card`).first().waitFor();
