@@ -3,7 +3,6 @@ import { collectedFolders, createFolder, deleteFolder, folderPlayUrl, folderUrl,
 import { videoCard, skeleton, cardData } from './card';
 import { h, icon, ICONS, revealInContainer } from '../dom';
 import { glassFolder, type GFFile, type GlassFolderApi } from './glass-folder';
-import { hashString, type ArtPreset } from './folder-art';
 import type { Video } from '../api/feed';
 import { createSheet, type Sheet } from './sheet';
 import type { FilterRuntime } from '../filter-runtime';
@@ -300,7 +299,8 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     }
   }
 
-  const ARTS: ArtPreset[] = ['aurora', 'ember', 'dusk', 'glacier', 'verdant'];
+  const folderImage = (f: Folder) => f.cover ? `${f.cover}@728w_592h_1c.webp` : '';
+  const videoImage = (v: Video) => v.cover ? `${v.cover}@544w_368h_1c.webp` : '';
   const keyOf = (f: Folder) => `${f.kind ?? 'created'}:${f.id}`;
   const seasons = new Map<BiliId, Promise<Video[]>>();
   const videos = async (f: Folder, page: number, keyword?: string, scope: 'folder' | 'all' = 'folder') => {
@@ -360,12 +360,14 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     const entry = previews.get(id);
     if (!entry) return;
     const paint = () => {
+      if (previews.get(id) !== entry) return;
       const visible = filter ? entry.raw.filter((v) => filter.allows(targetOfVideo(v))) : entry.raw;
-      const files: GFFile[] = visible.slice(0, 4).reverse().map((v, index) => ({
+      const files: GFFile[] = visible.slice(0, 4).reverse().map((v) => ({
         name: v.title, meta: v.duration ? mmss(v.duration) : undefined,
-        art: index % 2 === 0 ? ARTS[hashString(v.bvid) % ARTS.length] : undefined,
+        image: videoImage(v),
         href: `https://www.bilibili.com/video/${v.bvid}`,
       }));
+      entry.gf.setBackImages([folderImage(entry.folder), ...visible.map(videoImage)]);
       entry.gf.setFiles(files);
       if (entry.state === 'ready') entry.state = 'painted';
     };
@@ -374,13 +376,12 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     else paint();
   };
 
-  /** 作者演示中的纹理后板与素面后板，袋内的纸张保留真实视频链接。 */
+  /** 收藏夹封面优先，预览就绪后再提供代表视频封面。 */
   function folderCard(f: Folder, i: number): HTMLElement {
     const gf = glassFolder({
       label: f.title,
       meta: `${f.count} 个视频`,
-      art: f.cover ? ARTS[Number(BigInt(f.id) % BigInt(ARTS.length))] : 'none',
-      seed: Number(BigInt(f.id) % 997n),
+      image: folderImage(f),
       width: 236,
       appearDelay: i < 3 ? i * 40 : 0,
       onOpenChange: (o) => { if (o) open(f); },

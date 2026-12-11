@@ -15,8 +15,19 @@ const longTitle = '北岸档案：沿海灯塔、港口与胶片摄影手记';
 const folders = [
   { id: 101, attr: 0, title: longTitle, media_count: 4, cover: src + '/coast.jpg' },
   { id: 202, attr: 3, title: '未命名的底片', media_count: 0, cover: '' },
+  { id: 303, attr: 0, title: '山地样片', media_count: 3, cover: '' },
+  { id: 404, attr: 0, title: '失效的封面', media_count: 1, cover: src + '/broken-folder.jpg' },
+  { id: 505, attr: 0, title: '失效的样片', media_count: 1, cover: '' },
 ];
-// A comb provides measurable edges: brightness alone cannot shift their x positions.
+const frameColors = ['#d92b3e', '#2376ed', '#eaa520', '#ab35dc'];
+const image = color => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 544 368"><path fill="${color}" d="M0 0h544v368H0z"/><circle cx="245" cy="186" r="138" fill="#fff" opacity=".11"/><path d="M0 368L152 165l97 155 147-150L544 368Z" fill="#000" opacity=".17"/></svg>`;
+const mediaByFolder = {
+  101: frameColors.map((_, i) => `frame-${i}`),
+  303: ['broken-frame', 'mountain', ''],
+  404: ['desert'],
+  505: ['broken-frame'],
+};
+// A comb provides measurable edges even when the frosted face changes brightness.
 const comb = '<svg xmlns="http://www.w3.org/2000/svg" width="728" height="592"><defs><pattern id="p" width="28" height="28" patternUnits="userSpaceOnUse" patternTransform="rotate(-22)"><rect width="28" height="28" fill="#1c3f51"/><path d="M0 0h11v28H0z" fill="#f3df9b"/></pattern></defs><rect width="728" height="592" fill="url(#p)"/></svg>';
 const profile = mkdtempSync(join(tmpdir(), 'margin-folder-pocket-'));
 const context = await chromium.launchPersistentContext(profile, {
@@ -31,11 +42,18 @@ try {
   await installMocks(context, url => {
     const u = new URL(url);
     if (u.pathname.includes('/fav/folder/created/list')) return { code: 0, data: { list: folders, count: folders.length, has_more: false } };
-    if (u.pathname.includes('/fav/resource/list')) return { code: 0, data: { has_more: false, medias: diagnostic || u.searchParams.get('media_id') !== '101' ? [] : [0, 1, 2, 3].map(i => ({
-      id: 1000 + i, bvid: 'BV1mock0000' + i, type: 2, attr: 0, title: '海岸采样 ' + (i + 1), cover: src + `/frame-${i}.jpg`, duration: 80, upper: { mid: 1, name: '离线样本' },
+    const id = u.searchParams.get('media_id');
+    if (u.pathname.includes('/fav/resource/list')) return { code: 0, data: { has_more: false, medias: (diagnostic ? [] : mediaByFolder[id] ?? []).map((name, i) => ({
+      id: Number(id) * 10 + i, bvid: `BV1mock${id}${i}`, type: 2, attr: 0, title: '离线样片 ' + (i + 1), cover: name ? `${src}/${name}.jpg` : '', duration: 80, upper: { mid: 1, name: '离线样本' },
     })) } };
   });
-  await context.route(src + '/**', r => r.fulfill({ contentType: 'image/svg+xml', body: diagnostic ? comb : cover }));
+  await context.route(src + '/**', r => {
+    const name = new URL(r.request().url()).pathname.split('/').at(-1).split('.')[0];
+    if (name.startsWith('broken-')) return r.fulfill({ status: 404, body: 'cover unavailable' });
+    const colors = { mountain: '#27be75', desert: '#f47226' };
+    const color = name.startsWith('frame-') ? frameColors[Number(name.at(-1))] : colors[name];
+    return r.fulfill({ contentType: 'image/svg+xml', body: diagnostic ? comb : color ? image(color) : cover });
+  });
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const page = context.pages()[0];
   report.browser = await page.evaluate(() => navigator.userAgent);
@@ -54,7 +72,7 @@ try {
     await page.evaluate(() => dispatchEvent(new Event('margin:open-fav', { cancelable: true })));
     const dialog = page.getByRole('dialog', { name: '收藏夹', exact: true });
     await dialog.locator('.gf-root[data-id="101"][data-entered]').waitFor();
-    if (!diagnostic) await dialog.locator('.gf-root[data-id="101"] canvas.gf-sheet-art[data-ready]').nth(1).waitFor({ state: 'attached' });
+    if (!diagnostic) await dialog.locator('.gf-root[data-id="101"] img.gf-sheet-art[data-ready]').nth(3).waitFor();
     return dialog;
   };
   const raster = async stage => (await stage.screenshot({ scale: 'css', animations: 'disabled' })).toString('base64');
@@ -102,17 +120,9 @@ try {
   const dialog = await openDrawer();
   const file = dialog.locator('.gf-root[data-id="101"]'), stage = file.locator('.gf-stage');
   const frost = file.locator('.gf-frost'), optical = () => frost.evaluate(el => getComputedStyle(el).backdropFilter);
-  const backArt = file.locator('.gf-back canvas[data-ready]');
+  const backArt = file.locator('.gf-back img[data-ready]');
   await backArt.waitFor();
-  // Sharp stripes in the real back layer make blur verifiable in the browser's pixels.
-  await backArt.evaluate(canvas => {
-    const ctx = canvas.getContext('2d');
-    for (let x = 0; x < canvas.width; x += 8) {
-      ctx.fillStyle = x % 16 ? '#092344' : '#f7a149';
-      ctx.fillRect(x, 0, 8, canvas.height);
-    }
-  });
-  check('drawer calibration uses one back canvas with no preview leaves', await file.locator('canvas').count() === 1 && await file.locator('.gf-sheet').count() === 0);
+  check('drawer calibration uses the striped cover image with no preview leaves', await backArt.count() === 1 && await file.locator('.gf-sheet').count() === 0);
   await waitSettings('soft');
   const frosted = await raster(stage);
   await frost.evaluate(el => { el.style.backdropFilter = 'none'; });
@@ -143,12 +153,14 @@ try {
   diagnostic = false;
   await settings('liquid', 'light');
   await openDrawer();
-  const blank = dialog.locator('.gf-root[data-id="202"]');
-  check('the folder uses generated artwork and alternates textured and lined paper', await file.locator('.gf-sheet').count() === 4
-    && await file.locator('canvas.gf-sheet-art[data-ready]').count() === 2 && await file.locator('.gf-sheet .gf-lines').count() === 2
-    && await file.locator('img').count() === 0 && await file.locator('.gf-back canvas[data-ready]').count() === 1);
-  check('a coverless folder uses the neutral back with no image or hidden canvas', await blank.locator('canvas,img').count() === 0);
-  check('the two cards share optics; no per-card filter nodes', await dialog.locator('filter').count() === 0 && await page.locator('#margin-root #gf-prism').count() === 1);
+  const folder = id => dialog.locator(`.gf-root[data-id="${id}"]`);
+  const source = (card, selector) => card.locator(`${selector} img[data-ready]`).evaluateAll(imgs => imgs.map(img => img.getAttribute('src')));
+  check('the folder cover takes precedence over its four video covers', (await source(file, '.gf-back'))[0]?.includes('/coast.jpg'));
+  check('each leaf uses the cover of the linked video',
+    (await source(file, '.gf-files')).every((url, i) => url.includes(`/frame-${3 - i}.jpg`))
+    && await file.locator('.gf-files img[data-ready]').count() === 4);
+  check('an empty folder keeps a neutral back', await folder(202).locator('canvas,img').count() === 0);
+  check('the cards share optics without per-card filter nodes', await dialog.locator('filter').count() === 0 && await page.locator('#margin-root #gf-prism').count() === 1);
   for (const theme of ['light', 'dark']) {
     await settings('liquid', theme); await waitSettings('liquid', theme);
     await stage.screenshot({ path: join(out, `coast-${theme}.png`) });
@@ -160,6 +172,59 @@ try {
     });
     check(`${theme}: a common long CJK title fits the plate without colliding with count or more`, text.fits && text.separated && text.label.includes(longTitle));
   }
+  // Read the rendered pixels, including everything painted above the images.
+  const colorPixels = (png, colors, backOnly = false) => page.evaluate(async ([png, colors, backOnly]) => {
+    const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob());
+    const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d'); ctx.drawImage(bitmap, 0, 0);
+    const { data } = backOnly
+      ? ctx.getImageData(bitmap.width * .57, bitmap.height * .10, bitmap.width * .28, bitmap.height * .14)
+      : ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const targets = colors.map(hex => hex.match(/[\da-f]{2}/gi).map(n => parseInt(n, 16)));
+    return targets.map(([r, g, b]) => {
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (Math.max(Math.abs(data[i] - r), Math.abs(data[i + 1] - g), Math.abs(data[i + 2] - b)) <= 50) count++;
+      }
+      return count;
+    });
+  }, [png, colors, backOnly]);
+  const verifyBack = async (card, name, color) => {
+    await card.scrollIntoViewIfNeeded();
+    const img = card.locator('.gf-back img[data-ready]');
+    await img.waitFor();
+    check(`${name} supplies the back after missing or failed artwork`, (await img.getAttribute('src')).includes(`/${name}.jpg`));
+    const png = await raster(card.locator('.gf-stage'));
+    writeFileSync(join(out, `cover-fallback-${name}.png`), Buffer.from(png, 'base64'));
+    report.pixels[name] = await colorPixels(png, [color], true);
+    check(`${name} is visible in the painted back`, report.pixels[name][0] > 100);
+  };
+  await verifyBack(folder(303), 'mountain', '#27be75');
+  await folder(303).locator('.gf-sheet').last().locator('img').waitFor({ state: 'detached' });
+  check('missing and broken video covers both reveal the lined fallback', await folder(303).locator('.gf-lines:visible').count() === 2);
+  await verifyBack(folder(404), 'desert', '#f47226');
+  await folder(505).scrollIntoViewIfNeeded();
+  await folder(505).locator('.gf-sheet').waitFor();
+  await folder(505).locator('img').first().waitFor({ state: 'detached' });
+  check('all-bad images leave a neutral back and one lined leaf', await folder(505).locator('canvas,img').count() === 0
+    && await folder(505).locator('.gf-lines:visible').count() === 1);
+  await file.scrollIntoViewIfNeeded();
+  await page.mouse.move(0, 0);
+  await settings('liquid', 'dark'); await waitSettings('liquid', 'dark');
+  const closed = await raster(file);
+  writeFileSync(join(out, 'covers-closed.png'), Buffer.from(closed, 'base64'));
+  report.pixels.folderCover = await colorPixels(await raster(stage), ['#5e8e87'], true);
+  check('the closed folder visibly paints its own teal cover', report.pixels.folderCover[0] > 100);
+  await file.locator('.gf-hit').click();
+  await page.mouse.move(0, 0);
+  const expanded = await raster(file);
+  writeFileSync(join(out, 'covers-expanded.png'), Buffer.from(expanded, 'base64'));
+  report.pixels.expanded = await colorPixels(expanded, frameColors);
+  check('the expanded fan exposes colored pixels from all four real video covers', report.pixels.expanded.every(count => count > 45));
+  await page.keyboard.press('Escape');
+  check('the fan collapses with the same four loaded covers', await file.locator('.gf-hit').getAttribute('aria-expanded') === 'false'
+    && await file.locator('.gf-files img[data-ready]').count() === 4);
+  await file.locator('.gf-hit').blur();
   check('the full folder name is available on the pointer target, not just the inert label', await file.locator('.gf-hit').getAttribute('title') === longTitle);
   await settings('soft'); await waitSettings('soft');
   check('soft glass uses the same full-face blur', (await optical()).includes('blur(22px)'));

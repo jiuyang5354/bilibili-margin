@@ -67,6 +67,8 @@
 }
 canvas.gf-art { opacity: 0; filter: blur(14px) saturate(.6); }
 canvas.gf-art[data-ready] { opacity: 1; filter: none; }
+img.gf-art:not([data-ready]),
+img.gf-sheet-art:not([data-ready]) { visibility: hidden; }
 .gf-back-sheen {
   position: absolute;
   inset: 0;
@@ -149,6 +151,7 @@ canvas.gf-art[data-ready] { opacity: 1; filter: none; }
 }
 canvas.gf-sheet-art { opacity: 0; filter: blur(10px); }
 canvas.gf-sheet-art[data-ready] { opacity: 1; filter: none; }
+.gf-lines:has(+ img[data-ready]) { display: none; }
 .gf-sheet--art::after {
   content: "";
   position: absolute;
