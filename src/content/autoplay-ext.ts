@@ -307,7 +307,13 @@ interface Prefs {
     const mainVideo = (target: EventTarget | null, p: PlayerLike | null): target is HTMLVideoElement => {
       if (!(target instanceof HTMLVideoElement)) return false;
       const container = target.closest('.bpx-player-container');
-      return !!container && target === (p?.mediaElement?.() ?? container.querySelector('video'));
+      if (!container || !p) return false;
+      try {
+        const media = p.mediaElement?.();
+        if (media) return target === media;
+      } catch { return false; }
+      // Older players expose no media accessor. Infer the owner only if it is unambiguous.
+      return document.querySelectorAll('.bpx-player-container').length === 1 && target === container.querySelector('video');
     };
 
     const onEnded = (e: Event): void => {
@@ -318,30 +324,30 @@ interface Prefs {
 
       const storage = Storage.prototype;
       const setItem = storage.setItem;
-      let settingMode = false;
+      let settingMode: number | undefined;
       let temporaryProfile: string | null = null;
       const save: Storage['setItem'] = function (this: Storage, key, value) {
-        if (this === localStorage && key === PROFILE_KEY && (settingMode || (takeover === release && getPlayer() === p))) {
-          if (settingMode) {
-            temporaryProfile = value;
-            return;
-          }
+        if (this === localStorage && key === PROFILE_KEY && (settingMode !== undefined || (takeover === release && getPlayer() === p))) {
           if (value === temporaryProfile) return;
-          const mode = readOfficialMode();
           try {
             const profile = JSON.parse(value) as { media?: { handoff?: unknown } };
-            if (profile?.media?.handoff === PAUSE && mode !== PAUSE) {
+            if (profile?.media?.handoff === (settingMode ?? PAUSE)) {
+              const mode = readOfficialMode();
               if (mode === null) return;
-              profile.media.handoff = mode;
-              value = JSON.stringify(profile);
+              if (profile.media.handoff !== mode) {
+                if (settingMode !== undefined) temporaryProfile = value;
+                profile.media.handoff = mode;
+                value = JSON.stringify(profile);
+                if (value === localStorage.getItem(key)) return;
+              }
             }
           } catch { /* 保留播放器原始写入 */ }
         }
         setItem.call(this, key, value);
       };
       const setTemporaryMode = (mode: number): void => {
-        settingMode = true;
-        try { p.setHandoff?.(mode); } finally { settingMode = false; }
+        settingMode = mode;
+        try { p.setHandoff?.(mode); } finally { settingMode = undefined; }
       };
       const release = (): void => {
         if (takeover !== release) return;

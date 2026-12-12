@@ -204,7 +204,45 @@ try {
       await open(2);
       await ended();
       assert.deepEqual(await snapshot(), { memory: 2, disk: { media: { handoff: 2, volume: 0.7 }, marker: 'keep' }, calls: [] });
-      return { temporary, reload: true, replacement, otherTab: true, mouseAndKeyboard: true, alreadyPaused: true };
+
+      await open(0);
+      const unrelated = await page.evaluate(() => {
+        const preview = document.createElement('div');
+        preview.className = 'bpx-player-container';
+        const video = preview.appendChild(document.createElement('video'));
+        document.body.append(preview);
+        video.dispatchEvent(new Event('ended'));
+        const mode = player.getHandoff();
+        preview.remove();
+        return mode;
+      });
+      assert.equal(unrelated, 0, 'an unrelated player cannot trigger the native player handoff');
+
+      await open(0);
+      const recovered = await page.evaluate(() => {
+        const key = 'bpx_player_profile';
+        const originalSetItem = Storage.prototype.setItem;
+        const persist = player.persist.bind(player);
+        player.persist = () => {
+          if (player.getHandoff() !== 2) { persist(); return; }
+          const profile = handoffFixture.read();
+          profile.media = { handoff: 2, volume: 0.45 };
+          localStorage.setItem(key, JSON.stringify(profile));
+          localStorage.setItem('handoff-other-key', 'local');
+          sessionStorage.setItem(key, 'session');
+          throw new Error('fixture player failed after saving');
+        };
+        handoffFixture.video.dispatchEvent(new Event('ended'));
+        return {
+          mode: player.getHandoff(), disk: handoffFixture.read(), restored: Storage.prototype.setItem === originalSetItem,
+          otherKey: localStorage.getItem('handoff-other-key'), session: sessionStorage.getItem(key),
+        };
+      });
+      assert.deepEqual(recovered, {
+        mode: 0, disk: { media: { handoff: 0, volume: 0.45 }, marker: 'keep' }, restored: true,
+        otherKey: 'local', session: 'session',
+      });
+      return { temporary, reload: true, replacement, otherTab: true, mouseAndKeyboard: true, alreadyPaused: true, unrelated, recovered };
     } finally {
       await other.close();
     }
