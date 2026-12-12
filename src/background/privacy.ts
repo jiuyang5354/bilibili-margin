@@ -19,7 +19,9 @@ export function trustedSender(sender: chrome.runtime.MessageSender, extensionId:
     if (url.username || url.password) return false;
     if (url.protocol === 'chrome-extension:') return url.host === extensionId && TRUSTED_EXT_PAGES.has(url.pathname);
     if (url.protocol === 'moz-extension:') {
-      return sender.url === chrome.runtime.getURL('popup.html') || sender.url === chrome.runtime.getURL('wallpaper.html');
+      return sender.url === chrome.runtime.getURL('popup.html') ||
+        sender.url === chrome.runtime.getURL('popup.html') + '#release-check' ||
+        sender.url === chrome.runtime.getURL('wallpaper.html');
     }
     if (url.protocol !== 'https:') return false;
     return trustedBiliOrigin(url.origin) || (url.origin === 'https://mall.bilibili.com' && isCoursePage(url));

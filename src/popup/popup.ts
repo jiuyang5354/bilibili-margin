@@ -4,11 +4,20 @@
  * check and then runs that check.
  */
 import { loadSettings, onSettingsChange, saveSettings, REDESIGN_PAGES, REDESIGN_LABELS, type Settings, type Theme } from '../shared/settings';
-import { checkRelease, checkViaReleasePage, RELEASE_PERMISSION, newerRelease } from '../shared/releases';
+import { RELEASE_LATEST, RELEASE_MIRROR, RELEASE_PERMISSION, newerRelease, releaseCheckMessage, requestReleaseCheck } from '../shared/releases';
 import { BG_WALLPAPER_SUMMARY_KEY, type WallpaperSummary } from '../shared/wallpaper';
 import { releaseHistory } from '../content/ui/release-history';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
+
+function releaseLink(url: string, label: string): HTMLAnchorElement {
+  const link = document.createElement('a');
+  link.href = url;
+  link.textContent = label;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
 
 function paint(s: Settings): void {
   const root = document.documentElement;
@@ -24,15 +33,13 @@ function paint(s: Settings): void {
 (async () => {
   if (location.hash === '#release-check') {
     const title = document.createElement('h1'), status = document.createElement('p'), button = document.createElement('button');
-    const manual = document.createElement('a');
+    const manual = releaseLink(RELEASE_LATEST, '直接查看官方发布页');
     title.textContent = '检查映间更新';
-    manual.href = 'https://github.com/jiuyang5354/bilibili-margin/releases/latest';
-    manual.textContent = '直接查看官方发布页';
     status.setAttribute('role', 'status');
     status.textContent = 'GitHub 更新接口已限流。可授权映间读取官方发布页的版本号。';
     button.textContent = '授权并检查';
     button.disabled = true;
-    document.body.replaceChildren(title, status, button, document.createElement('hr'), manual);
+    document.body.replaceChildren(title, status, button, document.createElement('hr'), manual, ' · ', releaseLink(RELEASE_MIRROR, 'Gitee 镜像'));
     const settings = await loadSettings();
     if (!settings.enabled || !settings.privacyExternal) {
       status.textContent = '可选外部服务已关闭。';
@@ -48,11 +55,13 @@ function paint(s: Settings): void {
           status.textContent = '未授权，可直接查看官方发布页。';
           return;
         }
-        const release = await checkViaReleasePage();
-        manual.href = release.url;
-        status.textContent = newerRelease(release.tag, chrome.runtime.getManifest().version)
-          ? '有新版本，可前往官方发布页下载。' : '当前已安装此版本或更新版本。';
-      } catch (error) { status.textContent = (error as Error).message || '检查失败，请重试。'; }
+        const result = await requestReleaseCheck('page');
+        status.textContent = releaseCheckMessage(result, chrome.runtime.getManifest().version);
+        manual.href = result.status === 'current' || result.status === 'cached' ? result.info.url : RELEASE_LATEST;
+        if ((result.status === 'limited' || result.status === 'unavailable') && result.info) {
+          status.append(' ', releaseLink(result.info.url, '上次确认的发布页'));
+        }
+      } catch { status.textContent = '检查失败，可直接查看官方发布页。'; }
       finally { button.disabled = false; }
     };
     return;
@@ -131,14 +140,24 @@ function paint(s: Settings): void {
 // 从 Edge 加载项商店安装的版本带 update_url，由浏览器自动更新，不显示提示。
 void (async () => {
   const mf = chrome.runtime.getManifest() as chrome.runtime.Manifest & { update_url?: string };
-  if (location.hash === '#release-check' || mf.update_url || !(await loadSettings()).privacyExternal) return;
-  let info;
-  try { info = await checkRelease(); } catch { return; }
-  if (newerRelease(info.tag, mf.version)) {
+  if (location.hash === '#release-check' || mf.update_url) return;
+  const result = await requestReleaseCheck('popup');
+  if (result.status === 'disabled') return;
+  if (result.status === 'current' || result.status === 'cached') {
+    const { info } = result;
+    if (!newerRelease(info.tag, mf.version)) return;
     const a = document.getElementById('upd') as HTMLAnchorElement;
-    if (!/^https:\/\/github\.com\/jiuyang5354\/bilibili-margin\/releases\//.test(info.url)) return;
     a.href = info.url;
     document.getElementById('updv')!.textContent = info.name || 'v' + info.tag;
     a.classList.add('on');
+    return;
   }
+  const status = $('#upd-status');
+  status.replaceChildren(releaseCheckMessage(result, mf.version), ' ', releaseLink(RELEASE_LATEST, 'GitHub 最新正式版'), ' · ',
+    releaseLink(RELEASE_MIRROR, 'Gitee 镜像'));
+  if ('info' in result && result.info) status.append(' · ', releaseLink(result.info.url, '上次确认的发布页'));
+  if (result.status === 'limited') {
+    status.append(' · ', releaseLink(chrome.runtime.getURL('popup.html') + '#release-check', '通过官方发布页检查'));
+  }
+  status.hidden = false;
 })();
