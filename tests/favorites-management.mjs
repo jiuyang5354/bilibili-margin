@@ -23,6 +23,7 @@ metadata.set('505', { id: 505, title: '他人收藏夹', attr: 2, mid: 9, intro:
 let order = ['101', '202', '303', '404'];
 let rejectSort = false;
 let rejectRename = false;
+let loseMove = false;
 let removeCount = 0;
 let allowSecondDelete;
 let secondDeleteStarted;
@@ -102,6 +103,10 @@ try {
     assert.equal(body.mid, '1');
     const source = resources.get(body.src_media_id);
     const target = resources.get(body.tar_media_id);
+    if (path === 'move' && loseMove) {
+      resources.set(body.src_media_id, source.filter(item => !picked(item)));
+      return route.abort('failed');
+    }
     for (const item of source.filter(picked)) if (!target.some(other => other.id === item.id)) target.push(item);
     if (path === 'move') resources.set(body.src_media_id, source.filter(item => !picked(item)));
     return respond(ok(null));
@@ -238,6 +243,15 @@ try {
   await tile('303').locator('.gf-hit').click();
   await sheet.getByRole('link', { name: '收藏视频 2001', exact: true }).first().waitFor();
   checks.push('复制保留源视频、移动更新两夹、分页选择、取消确认、重复点击保护、断网部分成功对账、仅重试剩余、刷新持久化');
+
+  loseMove = true;
+  await button('批量管理').click();
+  await check(2001).check();
+  await target.selectOption('202');
+  await button('移动所选').click();
+  await status('1 个结果无法确认，已取消勾选');
+  assert(await button('移动所选').isDisabled());
+  checks.push('移动断线且视频不在任一文件夹时标记无法确认，避免重试无效源');
 
   await sheet.getByRole('radio', { name: '订阅内容', exact: true }).click();
   await sheet.getByText('订阅内容 · 只读', { exact: true }).waitFor();

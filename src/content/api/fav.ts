@@ -1,7 +1,7 @@
 /**
  * Bilibili favorites API for personal and public folders, subscribed collections, pageable video lists
- * and search, and followed series. Mutations cover folder creation and deletion and video removal,
- * move, and copy. Used by the favorites drawer, top-bar popovers, and space pages.
+ * and search, and followed series. Supports folder creation, deletion, rename, and ordering, plus
+ * video removal, move, and copy. Used by the favorites drawer, top-bar popovers, and space pages.
  */
 import { positiveId, decimalId, type BiliId } from '../../shared/json';
 import { getJSON, nav, postForm, https } from './http';
@@ -203,7 +203,7 @@ export function favoriteError(error: unknown) {
 
 async function folderResourceIds(folder: Folder) {
   const data = await getJSON<{ id: BiliId; type: number }[] | null>(
-    '/x/v3/fav/resource/ids', { media_id: folder.id, platform: 'web' }, AbortSignal.timeout(12_000));
+    '/x/v3/fav/resource/ids', { media_id: folder.id, platform: 'web', _t: Date.now() }, AbortSignal.timeout(12_000));
   if (!Array.isArray(data) || data.some(item => !item || !positiveId(item.id))) throw new Error('无法确认收藏夹内容');
   return new Set(data.filter(item => item.type === 2).map(item => String(item.id)));
 }
@@ -216,7 +216,7 @@ export async function manageFolderVideos(action: BatchAction, source: Folder, id
   }
   const pending = [...new Set(ids.map(id => positiveId(id)).filter(id => id != null).map(String))];
   const done = new Set<string>();
-  let unknown: string[] = [];
+  const unknown: string[] = [];
   let error = '';
   for (let i = 0; i < pending.length; i += 20) {
     const chunk = pending.slice(i, i + 20);
@@ -234,9 +234,15 @@ export async function manageFolderVideos(action: BatchAction, source: Folder, id
           action !== 'copy' ? folderResourceIds(source) : null,
           action !== 'remove' ? folderResourceIds(target!) : null,
         ]);
-        for (const id of chunk) if ((!from || !from.has(id)) && (!to || to.has(id))) done.add(id);
+        for (const id of chunk) {
+          const atSource = from?.has(id);
+          const atTarget = to?.has(id);
+          if (!atSource && atTarget !== false) done.add(id);
+          // A move missing at both ends cannot be retried against the original source.
+          else if (atSource === false && atTarget === false) unknown.push(id);
+        }
       } catch {
-        unknown = chunk;
+        unknown.push(...chunk);
       }
       break;
     }
