@@ -1,7 +1,7 @@
 /**
- * In-place decoration of the search page's native controls: attaches Kora glass backplates to the Vue-managed search input, tab bar, and filter row,
- * and manages sliding-row highlight and bottom-bar keyboard hints in the suggestion / trending popover without rewriting framework DOM or events;
- * mounted only by watch.ts (kind=search).
+ * Styles the native search input, tabs, filters, and suggestion panel in place. Mirrors native row
+ * focus and pointer highlights, handles Escape, and keeps composition keys with the IME.
+ * WatchSkin mounts these controls on search results pages.
  */
 import { attachGlass, glassFilters } from './liquid-glass';
 

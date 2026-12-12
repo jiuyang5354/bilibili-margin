@@ -112,7 +112,7 @@ Bilibili's native player handles playback. MARGIN requests page data using your 
 
 ### Does it update automatically?
 
-Manually loaded extensions need the update steps above; the popup checks for newer GitHub releases. Versions installed from Edge Add-ons receive approved updates through the browser.
+Manually loaded extensions need the update steps above. The popup checks for newer GitHub releases when external services are enabled. If the GitHub API rate-limits a check, Settings shows when you can retry and offers a permission-based release-page check or a link to Gitee downloads. Versions installed from Edge Add-ons receive approved updates through the browser.
 
 ### Do backgrounds keep animating?
 

@@ -4,6 +4,23 @@
 
 条目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 归类，版本标题链接到对应的 GitHub Release。显示版本（`version_name`）和 GitHub Release 标题采用三段式 SemVer（`X.Y.Z`）。浏览器商店使用的 `manifest.version` 和 Git 标签采用单调递增的 `0.Y0.Z`（如 `0.60.x` → `0.70.x`），仅用于 Chrome/Edge 扩展商店的更新排序。每次正式发布须在 `CHANGELOG.md` 和 `CHANGELOG.en.md` 中记录自上次发布以来的所有用户可感知变更，`npm run check:release` 和构建流程会自动校验发布条目的格式。
 
+## [v0.7.54](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.54) · 2026-12-12 · 开发尝鲜
+
+### 新增
+
+- 自建收藏夹支持改名和排序。打开可管理的收藏夹后，可以选择当前已加载的视频，批量移动、复制或取消收藏。（#324）
+
+### 修复
+
+- 搜索结果页的搜索栏恢复方向键高亮和 Esc 收起联想。输入法组字及 Tab 焦点导航仍可正常使用。感谢 @nicejerry666。（#327、#330）
+- 连播接管结束时恢复播放器的临时状态，保留用户设置的原生播放方式。感谢 @a776058959。（#325）
+- 更新检查复用近期结果和进行中的请求，遇到 GitHub 限流时遵守冷却时间，并提供发布页检查和 Gitee 下载入口。（#323）
+- 同一直播间换场时，若公开接口短暂仍返回上一场，会保留已收到的新场醒目留言和撤回，待场次确认再保存。（#322）
+
+### 变更
+
+- 补充模块职责的英文说明。感谢 @I-am-shecatep。（#329）
+
 ## [v0.7.53](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.53) · 2026-12-11 · 开发尝鲜
 
 ### 修复

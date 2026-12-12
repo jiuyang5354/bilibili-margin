@@ -4,6 +4,23 @@
 
 Entries are grouped according to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version headings link to their GitHub releases. Display versions (`version_name`) and GitHub Release titles use three-part SemVer (`X.Y.Z`). The browser-store `manifest.version` and Git tags follow a monotonically increasing `0.Y0.Z` scheme (`0.60.x` → `0.70.x`) solely for Chrome/Edge extension store upgrade ordering. Every formal release must document all user-facing changes since the previous release in both `CHANGELOG.md` and `CHANGELOG.en.md`. `npm run check:release` and the build automatically validate the release entries' format.
 
+## [v0.7.54](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.54) · 2026-12-12 · Development preview
+
+### Added
+
+- Rename and reorder your own favorites folders. In a folder you can manage, select loaded videos and move, copy, or remove them in batches. (#324)
+
+### Fixed
+
+- The search bar on results pages highlights suggestions with the arrow keys and dismisses them with Escape. IME composition and Tab navigation continue to work. Thanks to @nicejerry666. (#327, #330)
+- Autoplay restores the player's temporary state after taking over at the end of a video and preserves your native playback preference. Thanks to @a776058959. (#325)
+- Update checks share recent results and in-flight requests, respect GitHub rate limits, and provide a release-page check and a Gitee download link. (#323)
+- When the public room endpoint briefly reports the previous broadcast, new Super Chats and withdrawals are buffered until the new broadcast is confirmed. (#322)
+
+### Changed
+
+- Added English descriptions of module responsibilities. Thanks to @I-am-shecatep. (#329)
+
 ## [v0.7.53](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.53) · 2026-12-11 · Development preview
 
 ### Fixed
