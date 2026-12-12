@@ -241,6 +241,49 @@ describe('P2: early SC buffering while liveTime is not yet ready', () => {
     expect(accepted).toHaveLength(0);
   });
 
+  it('retains same-room changes when room_init briefly reports the previous session', async () => {
+    vi.useFakeTimers();
+    try {
+      const newStart = nowSec() - 30;
+      const oldStart = newStart - 3600;
+      const room = '901';
+      const path = '/901';
+      const env = stubLiveWindow(path);
+      const response = (start: number) => new Response(JSON.stringify({
+        code: 0, data: { room_id: 901, short_id: 0, live_status: 1, live_time: start },
+      }));
+      const fetchMock = vi.fn()
+        .mockImplementationOnce(async () => response(oldStart))
+        .mockImplementationOnce(async () => response(oldStart))
+        .mockImplementationOnce(async () => response(newStart));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const scopes: Array<Scope | undefined> = [];
+      const accepted: Change[] = [];
+      receiveLiveSc(scope => scopes.push(scope), change => accepted.push(change));
+      env.emitPageEvent({ type: 'room', room, start: oldStart, live: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(scopes).toEqual([{ path, room, start: oldStart }]);
+
+      // The native store sees the new broadcast before the public endpoint catches up.
+      env.emitPageEvent({ type: 'room', room, start: newStart, live: true });
+      env.emitPageEvent({ type: 'messages', room, start: newStart, items: [makeSc('1', newStart + 1), makeSc('2', newStart + 2)] });
+      env.emitPageEvent({ type: 'delete', room, start: newStart, ids: ['1'] });
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(scopes).toHaveLength(1);
+      expect(accepted).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(scopes.at(-1)).toEqual({ path, room, start: newStart });
+      const archive = applyChanges(emptyArchive(newStart), accepted);
+      expect(archive.items.map(item => item.id)).toEqual(['2']);
+      expect(archive.deleted).toEqual(['1']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('caps buffered changes to 200 messages and 1000 deletes', () => {
     const start = nowSec() - 100;
     const changes: Change[] = [

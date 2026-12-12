@@ -104,9 +104,11 @@ export function receiveLiveSc(switchScope: (scope?: Scope) => void, accept: (cha
           switchScope(confirmed);
         }
         waitingForNew = observedStop = false;
-        for (const change of pending) if (matches(change, confirmed)) accept(change);
-        pending = [];
-        return;
+        // The public endpoint can lag behind the native store during a same-room restart.
+        const buffered = pending;
+        pending = buffered.filter(change => change.room === confirmed.room && change.start > confirmed.start);
+        for (const change of buffered) if (matches(change, confirmed)) accept(change);
+        if (!pending.length) return;
       }
     } finally {
       if (lookup === controller) lookup = undefined;
