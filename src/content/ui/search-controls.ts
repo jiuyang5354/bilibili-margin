@@ -69,6 +69,7 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
   let mounted = false;
   let activePanel: HTMLElement | null = null;
   let hoveredItem: HTMLElement | null = null;
+  let composingField: EventTarget | null = null;
   let hlReady = false;
   let raf = 0;
   let disposed = false;
@@ -165,7 +166,7 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
       wrap.setAttribute('data-ms-panel-open', 'true');
     }
     const focused = panel.querySelector<HTMLElement>(ACTIVE_ROW_SEL);
-    const target = focused || (hoveredItem && panel.contains(hoveredItem) ? hoveredItem : null);
+    const target = hoveredItem && panel.contains(hoveredItem) ? hoveredItem : focused;
     placeHighlight(target, panel);
   };
 
@@ -177,17 +178,15 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
     const target = e.target;
     if (!(target instanceof Element)) return;
     const row = target.closest<HTMLElement>(ROW_SEL);
-    if (!row || !activePanel?.contains(row)) return;
-    hoveredItem = row;
-    placeHighlight(row, activePanel);
+    hoveredItem = row && activePanel?.contains(row) ? row : null;
+    schedule();
   };
   const onPointerLeave = () => {
     hoveredItem = null;
-    if (!activePanel) { hideHighlight(); return; }
-    const focused = activePanel.querySelector<HTMLElement>(ACTIVE_ROW_SEL);
-    placeHighlight(focused, activePanel);
+    schedule();
   };
   const onFocusIn = (e: Event) => {
+    hoveredItem = null;
     const target = e.target;
     if (target instanceof HTMLElement && target.matches(ROW_SEL) && activePanel?.contains(target)) {
       placeHighlight(target, activePanel);
@@ -195,13 +194,30 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
       schedule();
     }
   };
+  const onCompositionStart = (e: Event) => { composingField = e.target; };
+  const onCompositionEnd = () => { composingField = null; };
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229 || glass.dataset.open !== 'true') return;
-    const field = e.target;
-    if (!(field instanceof HTMLInputElement) || !field.matches('.search-input-el')) return;
+    const target = e.target;
+    if (!(target instanceof HTMLElement)) return;
+    const fromField = target instanceof HTMLInputElement && target.matches('.search-input-el');
+    if (!fromField && (e.key !== 'Escape' || !activePanel?.contains(target))) return;
+    if (!['ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(e.key)) return;
+    if (e.isComposing || e.keyCode === 229 || composingField === target) {
+      // 原生搜索栏在祖先节点上处理这些键，组字时留给输入法。
+      e.stopPropagation();
+      return;
+    }
+    if (e.key !== 'Escape') {
+      hoveredItem = null;
+      schedule();
+      return;
+    }
+    if (e.defaultPrevented || glass.dataset.open !== 'true') return;
     e.preventDefault();
-    // 离焦交给原生组件关闭联想，同时保留查询词。
-    field.blur();
+    // 原生组件会在鼠标仍位于联想面板时保持打开，离焦后还要清掉悬停状态。
+    target.blur();
+    wrap.dispatchEvent(new MouseEvent('mouseleave'));
+    onPointerLeave();
   };
 
   const panelRo = new ResizeObserver(schedule);
@@ -211,7 +227,10 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
   wrap.addEventListener('pointerover', onPointerOver);
   wrap.addEventListener('pointerleave', onPointerLeave);
   wrap.addEventListener('focusin', onFocusIn);
-  wrap.addEventListener('keydown', onKeyDown);
+  wrap.addEventListener('compositionstart', onCompositionStart);
+  wrap.addEventListener('compositionend', onCompositionEnd);
+  wrap.addEventListener('focusout', onCompositionEnd);
+  wrap.addEventListener('keydown', onKeyDown, true);
   wrap.addEventListener('keyup', schedule);
   window.addEventListener('resize', schedule, { passive: true });
   schedule();
@@ -224,7 +243,10 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
     wrap.removeEventListener('pointerover', onPointerOver);
     wrap.removeEventListener('pointerleave', onPointerLeave);
     wrap.removeEventListener('focusin', onFocusIn);
-    wrap.removeEventListener('keydown', onKeyDown);
+    wrap.removeEventListener('compositionstart', onCompositionStart);
+    wrap.removeEventListener('compositionend', onCompositionEnd);
+    wrap.removeEventListener('focusout', onCompositionEnd);
+    wrap.removeEventListener('keydown', onKeyDown, true);
     wrap.removeEventListener('keyup', schedule);
     window.removeEventListener('resize', schedule);
     wrap.removeAttribute('data-ms-panel-open');
