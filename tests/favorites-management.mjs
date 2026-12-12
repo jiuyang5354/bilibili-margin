@@ -159,23 +159,42 @@ try {
 
   await button('调整收藏夹顺序').click();
   const handle = id => tile(id).locator('.fav-sort-handle');
+  const dragFolder = async (sourceId, targetId) => {
+    const targetTile = tile(targetId);
+    const target = targetTile.locator('.gf-hit');
+    await handle(sourceId).hover();
+    await page.mouse.down();
+    try {
+      // The first move starts the drag. A second move reliably sends dragover to the folder.
+      await target.hover();
+      await target.hover();
+      await targetTile.and(sheet.locator('[data-drop-target]')).waitFor({ state: 'attached' });
+    } finally {
+      await page.mouse.up();
+    }
+  };
   assert.equal(await handle('101').count(), 0);
   await handle('303').press('ArrowLeft');
   assert.deepEqual(await visibleOrder(), ['101', '303', '202', '404']);
   assert(await handle('303').evaluate(el => el.matches(':focus')));
-  await handle('404').dragTo(tile('303').locator('.gf-hit'));
+  await dragFolder('404', '303');
+  await status('「旅行灵感」移至第 2 个位置，尚未保存');
   assert.deepEqual(await visibleOrder(), ['101', '404', '303', '202']);
   assert.match(await sheet.locator('.crumb > span').textContent(), /默认收藏夹/);
   await sheet.screenshot({ path: join(out, 'light-folder-sort.png'), animations: 'disabled' });
   rejectSort = true;
   await button('保存顺序').click();
   await status('保存顺序失败');
+  assert.equal(writes.at(-1)?.body.sort, '101,404,303,202');
   assert.deepEqual(await visibleOrder(), order);
   rejectSort = false;
   await button('调整收藏夹顺序').click();
-  await handle('303').press('ArrowLeft');
+  await dragFolder('303', '202');
+  await status('「字体与排版」移至第 2 个位置，尚未保存');
+  assert.deepEqual(await visibleOrder(), ['101', '303', '202', '404']);
   await button('保存顺序').click();
   await status('收藏夹顺序已保存');
+  assert.equal(writes.at(-1)?.body.sort, '101,303,202,404');
   await open(true);
   assert.deepEqual(await visibleOrder(), ['101', '303', '202', '404']);
   checks.push('正常入口、原版文件夹封面和悬停、键盘及拖动排序、分页列表、排序失败回退及刷新持久化');
