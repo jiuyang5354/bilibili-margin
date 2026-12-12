@@ -160,17 +160,79 @@ try {
   await button('调整收藏夹顺序').click();
   const handle = id => tile(id).locator('.fav-sort-handle');
   const dragFolder = async (sourceId, targetId) => {
+    const source = handle(sourceId);
     const targetTile = tile(targetId);
     const target = targetTile.locator('.gf-hit');
-    await handle(sourceId).hover();
-    await page.mouse.down();
+    await target.hover({ trial: true });
+    await source.hover();
+    const fromBox = await source.boundingBox();
+    const toBox = await target.boundingBox();
+    assert(fromBox && toBox, 'the drag handle and target must both have a layout box');
+    const press = { x: fromBox.x + fromBox.width / 2, y: fromBox.y + fromBox.height / 2 };
+    const enter = { x: toBox.x + toBox.width * 0.45, y: toBox.y + toBox.height * 0.55 };
+    const release = { x: toBox.x + toBox.width * 0.55, y: enter.y };
+    const capture = async reset => sheet.locator('.shelf').evaluate((shelf, { reset, points }) => {
+      const root = shelf.getRootNode();
+      const describe = el => el instanceof Element ? {
+        selector: `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`,
+        folder: el.closest('.gf-root')?.dataset.id,
+      } : null;
+      if (reset) {
+        window.favoriteDragCapture?.stop();
+        const controller = new AbortController();
+        const events = [];
+        for (const type of ['pointerdown', 'pointerup', 'dragstart', 'dragenter', 'dragover', 'dragleave', 'drop', 'dragend']) {
+          root.addEventListener(type, event => {
+            events.push({ type, target: describe(event.target), x: event.clientX, y: event.clientY, trusted: event.isTrusted });
+            if (events.length > 80) events.shift();
+          }, { capture: true, signal: controller.signal });
+        }
+        window.favoriteDragCapture = { events, stop: () => controller.abort() };
+      }
+      const body = shelf.closest('.sheet-body');
+      return {
+        events: window.favoriteDragCapture.events,
+        hits: points.map(({ x, y }) => describe(root.elementFromPoint(x, y))),
+        scrollTop: body?.scrollTop, scrollLeft: body?.scrollLeft, viewport: body?.getBoundingClientRect().toJSON(),
+        focus: describe(root.activeElement), sorting: shelf.hasAttribute('data-sorting'),
+        folders: [...shelf.querySelectorAll('.gf-root')].map(folder => ({
+          id: folder.dataset.id, rect: folder.getBoundingClientRect().toJSON(),
+        })),
+        dropTarget: shelf.querySelector('[data-drop-target]')?.dataset.id,
+      };
+    }, { reset, points: [press, enter, release] });
+    const before = await capture(true);
+    let pressed = false;
     try {
-      // The first move starts the drag. A second move reliably sends dragover to the folder.
-      await target.hover();
-      await target.hover();
+      assert(before.sorting, 'sorting mode must be active before pressing the drag handle');
+      assert.equal(before.hits[0]?.folder, sourceId);
+      assert.match(before.hits[0]?.selector ?? '', /\.fav-sort-handle\b/);
+      assert.equal(before.hits[1]?.folder, targetId);
+      assert.equal(before.hits[2]?.folder, targetId);
+      await page.mouse.move(press.x, press.y);
+      await page.mouse.down();
+      pressed = true;
+      // Cross the drag threshold while still over the source, then cross to the target.
+      await page.mouse.move(press.x + Math.sign(enter.x - press.x || 1) * fromBox.width * 0.4, press.y);
+      await page.waitForFunction(id => window.favoriteDragCapture.events.some(event =>
+        event.type === 'dragstart' && event.trusted && event.target?.folder === id), sourceId);
+      await page.mouse.move(enter.x, enter.y, { steps: 8 });
+      await page.mouse.move(release.x, release.y);
       await targetTile.and(sheet.locator('[data-drop-target]')).waitFor({ state: 'attached' });
-    } finally {
       await page.mouse.up();
+      pressed = false;
+      await page.waitForFunction(id => window.favoriteDragCapture.events.some(event =>
+        event.type === 'drop' && event.trusted && event.target?.folder === id), targetId);
+    } catch (error) {
+      const after = await capture(false).catch(() => null);
+      const evidence = { sourceId, targetId, fromBox, toBox, points: { press, enter, release }, before, after };
+      writeFileSync(join(out, `drag-${sourceId}-to-${targetId}-failure.json`), JSON.stringify(evidence, null, 2));
+      console.error('Favorites drag failure:', JSON.stringify(evidence));
+      await page.screenshot({ path: join(out, `drag-${sourceId}-to-${targetId}-failure.png`), timeout: 3000 }).catch(() => {});
+      throw error;
+    } finally {
+      if (pressed) await page.mouse.up().catch(() => {});
+      await page.evaluate(() => window.favoriteDragCapture?.stop());
     }
   };
   assert.equal(await handle('101').count(), 0);
@@ -187,6 +249,7 @@ try {
   await status('保存顺序失败');
   assert.equal(writes.at(-1)?.body.sort, '101,404,303,202');
   assert.deepEqual(await visibleOrder(), order);
+  await sheet.locator('.shelf:not([data-sorting])').waitFor();
   rejectSort = false;
   await button('调整收藏夹顺序').click();
   await dragFolder('303', '202');
