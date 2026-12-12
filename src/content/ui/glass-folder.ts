@@ -31,7 +31,7 @@ export interface GFOptions {
   onDirect?: () => void;
   onFileSelect?: (file: GFFile, index: number) => void;
 }
-export interface GlassFolderApi { el: HTMLElement; setFiles(files: GFFile[]): void; setBackImages(images: string[]): void; setOpen(open: boolean): void; isOpen(): boolean; dispose(): void }
+export interface GlassFolderApi { el: HTMLElement; setFiles(files: GFFile[]): void; setBackImages(images: string[]): void; setLabel(label: string): void; setCount(meta: string): void; setOpen(open: boolean): void; isOpen(): boolean; dispose(): void }
 
 const NS = 'http://www.w3.org/2000/svg';
 const W = 340;
@@ -119,11 +119,12 @@ export function glassFolder(o: GFOptions): GlassFolderApi {
   // 单独遮罩磨砂层，前袋的边线和控制仍独立于背景模糊。
   const hit = h('button', { type: 'button', class: 'gf-hit', title: o.label, 'aria-expanded': 'false' }) as HTMLButtonElement;
   const metaEl = h('span', { class: 'gf-meta' });
+  const titleEl = h('span', { class: 'gf-title' }, o.label);
   const front = h('div', { class: 'gf-front' },
     h('div', { class: 'gf-frost', 'aria-hidden': 'true' }, h('div', { class: 'gf-spec' })),
     svg('gf-rim gf-front-rim gf-frost-rim', W, 198, FOLDER_FACE),
     hit,
-    h('div', { class: 'gf-label' }, h('span', { class: 'gf-title' }, o.label), metaEl),
+    h('div', { class: 'gf-label' }, titleEl, metaEl),
   );
 
   // 内容：Tab 顺序在玻璃之后，画面上在玻璃之下
@@ -193,6 +194,21 @@ export function glassFolder(o: GFOptions): GlassFolderApi {
   function label() {
     const n = o.meta ?? `${files.length} 项`;
     hit.setAttribute('aria-label', `${open ? '收起' : '打开'}${o.label}，${n}`);
+  }
+
+  function setLabel(title: string) {
+    o.label = title;
+    titleEl.textContent = hit.title = title;
+    filesEl.setAttribute('aria-label', `${title} 内容`);
+    key.setAttribute('aria-label', `${title} 更多操作`);
+    menu.setAttribute('aria-label', `${title} 选项`);
+    label();
+  }
+
+  function setCount(meta: string) {
+    o.meta = meta;
+    setMeta(meta);
+    label();
   }
 
   function setFiles(next: GFFile[]) {
@@ -357,7 +373,7 @@ export function glassFolder(o: GFOptions): GlassFolderApi {
     removeEventListener('margin:page-dispose', dispose);
   };
   addEventListener('margin:page-dispose', dispose, { once: true });
-  const api = { el: root, setFiles, setBackImages, setOpen, isOpen: () => open, dispose };
+  const api = { el: root, setFiles, setBackImages, setLabel, setCount, setOpen, isOpen: () => open, dispose };
   if (o.meta) setMeta(o.meta);
   renderMenu();
   setFiles(o.files ?? []);

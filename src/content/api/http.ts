@@ -157,10 +157,10 @@ export const https = (u: unknown): string => {
   return raw;
 };
 /** 带 bili_jct CSRF 的表单 POST */
-export async function postForm<T>(path: string, form: Record<string, string | number>): Promise<T> {
+export async function postForm<T>(path: string, form: Record<string, string | number>, signal?: AbortSignal): Promise<T> {
   const body = new URLSearchParams(Object.entries({ ...form, csrf: csrf() }).map(([k, v]) => [k, String(v)]));
-  const r = await fetch(`${API}${path}`, { method: 'POST', credentials: 'include', body });
-  const j = await readJson(r);
+  const r = await fetch(`${API}${path}`, { method: 'POST', credentials: 'include', body, signal });
+  const j = signal ? await readResponse<T>(r) : await readJson(r);
   if (j.code !== 0) throw new Error(j.message || `code ${j.code}`);
   return j.data as T;
 }

@@ -119,8 +119,9 @@ jobs:
         run: node tests/dynamic-hover-preview.mjs
         env:
           SMOKE_OUT: smoke-artifacts/dynamic-hover-preview
-      - name: Favorite recovery, deferred folder rendering and App dates
+      - name: Favorite management, recovery, deferred folder rendering and App dates
         run: |
+          SMOKE_OUT=smoke-artifacts/favorites-management node tests/favorites-management.mjs
           SMOKE_OUT=smoke-artifacts/favorites-recovery node tests/favorites-recovery.mjs
           SMOKE_OUT=smoke-artifacts/favorites-offscreen node tests/favorites-offscreen.mjs
           SMOKE_OUT=smoke-artifacts/app-feed-time node tests/app-feed-time.mjs
