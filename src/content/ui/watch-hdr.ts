@@ -1,4 +1,8 @@
 /// <reference types="@webgpu/types" />
+/**
+ * Enhances SDR playback with a WebGPU highlight pass and a CSS compatibility path. WatchSkin owns
+ * activation and strength selection, and the renderer handles recovery after device loss.
+ */
 import { loadSettings, saveSettings, type Settings } from '../../shared/settings';
 
 type Strength = Settings['hdrStrength'];

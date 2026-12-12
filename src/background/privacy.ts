@@ -1,3 +1,8 @@
+/**
+ * Validates runtime message senders, including eligible Bilibili pages and the extension's popup and
+ * wallpaper manager. Restricts session storage to trusted extension contexts and owns local search
+ * history, including legacy migration and cleanup when recording is disabled.
+ */
 import { loadSettings } from '../shared/settings';
 import { cleanHistory, SEARCH_HISTORY_KEY, type HistoryMessage } from '../shared/privacy';
 import { APP_AUTH_KEY } from '../shared/app-feed';
@@ -14,7 +19,9 @@ export function trustedSender(sender: chrome.runtime.MessageSender, extensionId:
     if (url.username || url.password) return false;
     if (url.protocol === 'chrome-extension:') return url.host === extensionId && TRUSTED_EXT_PAGES.has(url.pathname);
     if (url.protocol === 'moz-extension:') {
-      return sender.url === chrome.runtime.getURL('popup.html') || sender.url === chrome.runtime.getURL('wallpaper.html');
+      return sender.url === chrome.runtime.getURL('popup.html') ||
+        sender.url === chrome.runtime.getURL('popup.html') + '#release-check' ||
+        sender.url === chrome.runtime.getURL('wallpaper.html');
     }
     if (url.protocol !== 'https:') return false;
     return trustedBiliOrigin(url.origin) || (url.origin === 'https://mall.bilibili.com' && isCoursePage(url));

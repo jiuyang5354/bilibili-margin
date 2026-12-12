@@ -13,9 +13,12 @@ import { SEARCH_HISTORY_KEY, type HistoryMessage } from '../shared/privacy';
 import { recordVersionInstall } from './updates';
 import { claimReminder, initReminder, runCheck, syncSchedule, UPDATE_ALARM } from './update-reminder';
 import { isReleaseUrl } from '../shared/update-reminder';
+import { checkRelease } from './release-check';
+import type { ReleaseCheckMode } from '../shared/releases';
 import { handleWeatherLocation } from './weather-location';
 import type { WeatherLocationMessage } from '../shared/weather-location';
 import { onSettingsChange, writeSettings, type SettingsWrite } from '../shared/settings';
+import { storeLiveSc, type ScArchiveWrite } from '../shared/live-sc-archive';
 
 let queue: Promise<unknown> = Promise.resolve();
 const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; };
@@ -97,14 +100,26 @@ async function handleApp(m: AppMessage): Promise<unknown> {
 
 type OpenVideoTabMessage = { margin: 'open-video-tab'; bvid: string };
 
-chrome.runtime.onMessage.addListener((m: FpMessage | AppMessage | HistoryMessage | WeatherLocationMessage | OpenVideoTabMessage | SettingsWrite | { margin: 'claim-update-reminder' } | { margin: 'open-release-check' } | { margin: 'open-release-page'; url?: unknown } | { margin: 'open-wallpaper-manager' }, sender, reply) => {
-  if (!m || !['app', 'fp', 'privacy', 'weather-location', 'settings', 'claim-update-reminder', 'open-video-tab', 'open-release-check', 'open-release-page', 'open-wallpaper-manager'].includes(m.margin)) return;
+chrome.runtime.onMessage.addListener((m: FpMessage | AppMessage | HistoryMessage | WeatherLocationMessage | OpenVideoTabMessage | SettingsWrite | ScArchiveWrite | { margin: 'claim-update-reminder' } | { margin: 'check-release'; mode: ReleaseCheckMode } | { margin: 'open-release-check' } | { margin: 'open-release-page'; url?: unknown } | { margin: 'open-wallpaper-manager' }, sender, reply) => {
+  if (!m || !['app', 'fp', 'privacy', 'weather-location', 'settings', 'live-sc-archive', 'claim-update-reminder', 'open-video-tab', 'check-release', 'open-release-check', 'open-release-page', 'open-wallpaper-manager'].includes(m.margin)) return;
   if (!trustedSender(sender, chrome.runtime.id)) { reply({ ok: false, error: '消息来源无效' }); return; }
   if (m.margin === 'settings') {
     writeSettings(m).then(settings => reply({ settings }), () => reply({ ok: false }));
     return true;
   }
+  if (m.margin === 'live-sc-archive') {
+    storeLiveSc(m, sender).then(saved => reply({ ok: true, saved }), () => reply({ ok: false }));
+    return true;
+  }
   if (m.margin === 'claim-update-reminder') { serial(claimReminder).then(reply, () => reply(null)); return true; }
+  if (m.margin === 'check-release') {
+    const popup = chrome.runtime.getURL('popup.html');
+    const allowed = m.mode === 'manual' || (m.mode === 'popup' && sender.url === popup) ||
+      (m.mode === 'page' && sender.url === `${popup}#release-check`);
+    if (!allowed) { reply({ status: 'unavailable' }); return; }
+    checkRelease(m.mode).then(reply, () => reply({ status: 'unavailable' }));
+    return true;
+  }
   if (m.margin === 'open-release-page') {
     // 只放行官方仓库的发布页
     if (!isReleaseUrl(m.url)) { reply({ ok: false }); return true; }

@@ -1,3 +1,7 @@
+/**
+ * Derives wallpaper accent palettes from sampled colors and media frames. Combines hue and center
+ * weighting with multi-frame sampling and selects contrasting foreground colors.
+ */
 import { pickAccentForeground, type WallpaperAccent } from '../shared/wallpaper';
 
 function clamp(v: number, lo: number, hi: number): number {

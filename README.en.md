@@ -72,7 +72,7 @@ Other Chromium browsers (Brave, Opera, Vivaldi, Arc and others) can follow the C
 
 For stable builds, use the stores above or the [latest GitHub release](https://github.com/jiuyang5354/bilibili-margin/releases/latest). To try changes from [dev](https://github.com/jiuyang5354/bilibili-margin/tree/dev), sign in to GitHub, open the most recent successful [dev build](https://github.com/jiuyang5354/bilibili-margin/actions/workflows/build.yml?query=branch%3Adev+event%3Apush), then download and extract **dev-preview** under **Artifacts**.
 
-- Chrome / Edge: extract the inner `margin.zip`, enable developer mode on the extensions page and load the folder containing `manifest.json`.
+- Chrome / Edge (Chromium 111 or later): extract the inner `margin.zip`, enable developer mode on the extensions page and load the folder containing `manifest.json`.
 - Firefox: open `about:debugging#/runtime/this-firefox` and load the inner `margin-firefox.zip` as a temporary add-on. Load it again after restarting Firefox.
 
 Include the build link when reporting a preview issue so maintainers can identify the commit. See the [contributor guide](CONTRIBUTING.md#development-and-stable-releases) for PR targets and the stable release process.
@@ -112,7 +112,7 @@ Bilibili's native player handles playback. MARGIN requests page data using your 
 
 ### Does it update automatically?
 
-Manually loaded extensions need the update steps above; the popup checks for newer GitHub releases. Versions installed from Edge Add-ons receive approved updates through the browser.
+Manually loaded extensions need the update steps above. The popup checks for newer GitHub releases when external services are enabled. If the GitHub API rate-limits a check, Settings shows when you can retry and offers a permission-based release-page check or a link to Gitee downloads. Versions installed from Edge Add-ons receive approved updates through the browser.
 
 ### Do backgrounds keep animating?
 

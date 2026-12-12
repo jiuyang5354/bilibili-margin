@@ -1,3 +1,4 @@
+/** Bilibili API request base: getJSON (deduplicates identical signal-less requests), getWbi (WBI signing, retrying once with a fresh mixin key on -403), nav login-info cache, postForm/postJSON with bili_jct, and https URL normalization; on HTTP 412 / code -352 (risk control), native-guard is disabled so a refresh returns to the stock page */
 import { readJson, type BiliId } from '../../shared/json';
 import { md5 } from '../../shared/md5';
 import { setGuard } from '../native-guard';
@@ -156,10 +157,10 @@ export const https = (u: unknown): string => {
   return raw;
 };
 /** 带 bili_jct CSRF 的表单 POST */
-export async function postForm<T>(path: string, form: Record<string, string | number>): Promise<T> {
+export async function postForm<T>(path: string, form: Record<string, string | number>, signal?: AbortSignal): Promise<T> {
   const body = new URLSearchParams(Object.entries({ ...form, csrf: csrf() }).map(([k, v]) => [k, String(v)]));
-  const r = await fetch(`${API}${path}`, { method: 'POST', credentials: 'include', body });
-  const j = await readJson(r);
+  const r = await fetch(`${API}${path}`, { method: 'POST', credentials: 'include', body, signal });
+  const j = signal ? await readResponse<T>(r) : await readJson(r);
   if (j.code !== 0) throw new Error(j.message || `code ${j.code}`);
   return j.data as T;
 }

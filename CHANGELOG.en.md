@@ -4,6 +4,77 @@
 
 Entries are grouped according to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version headings link to their GitHub releases. Display versions (`version_name`) and GitHub Release titles use three-part SemVer (`X.Y.Z`). The browser-store `manifest.version` and Git tags follow a monotonically increasing `0.Y0.Z` scheme (`0.60.x` → `0.70.x`) solely for Chrome/Edge extension store upgrade ordering. Every formal release must document all user-facing changes since the previous release in both `CHANGELOG.md` and `CHANGELOG.en.md`. `npm run check:release` and the build automatically validate the release entries' format.
 
+## [v0.7.54](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.54) · 2026-12-12 · Development preview
+
+### Added
+
+- Rename and reorder your own favorites folders. In a folder you can manage, select loaded videos and move, copy, or remove them in batches. (#324)
+
+### Fixed
+
+- The search bar on results pages highlights suggestions with the arrow keys and dismisses them with Escape. IME composition and Tab navigation continue to work. Thanks to @nicejerry666. (#327, #330)
+- Autoplay restores the player's temporary state after taking over at the end of a video and preserves your native playback preference. Thanks to @a776058959. (#325)
+- Update checks share recent results and in-flight requests, respect GitHub rate limits, and provide a release-page check and a Gitee download link. (#323)
+- When the public room endpoint briefly reports the previous broadcast, new Super Chats and withdrawals are buffered until the new broadcast is confirmed. (#322)
+
+### Changed
+
+- Added English descriptions of module responsibilities. Thanks to @I-am-shecatep. (#329)
+
+## [v0.7.53](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.53) · 2026-12-11 · Development preview
+
+### Fixed
+
+- Favorites folders show their cover or an available video thumbnail, and each unfolded card shows its own video cover. The frosted pocket and folder controls remain available.
+
+## [v0.7.52](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.52) · 2026-12-11 · Development preview
+
+### Fixed
+
+- Favorites folders restore textured and neutral backs, patterned and lined sheets, and a frosted pocket that picks up color from behind it. Each sheet still opens its video.
+
+## [v0.7.51](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.51) · 2026-12-11 · Development preview
+
+### Fixed
+
+- Favorites folders lean gently on hover and keyboard focus. With direct opening disabled, click or press Enter or Space to fan out the videos.
+
+## [v0.7.50](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.50) · 2026-12-10 · Development preview
+
+### Fixed
+
+- Season author avatars and names in the dynamic feed open the corresponding Bangumi page. When the author link is missing, they use the episode link from the card. Thanks to @Tangye0912 (#328).
+
+## [v0.7.49](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.49) · 2026-12-09 · Development preview
+
+### Fixed
+
+- The live chat sidebar reserves space for the audience ranking, pinned Super Chats and entry notices. SC history controls stay clickable, and closing history returns to the same chat scroll position.
+
+## [v0.7.48](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.48) · 2026-12-09 · Development preview
+
+### Added
+
+- Open SC history in the live chat sidebar to revisit Super Chats after their pins expire, with a filter for messages displayed for up to five seconds. The latest 200 entries are saved locally for the current broadcast, survive refresh, and are removed when Bilibili explicitly deletes them.
+- SC history verifies room and broadcast scope from the isolated extension layer, and buffers displayed messages while the broadcast start time is still being confirmed so early messages are not missed.
+- SC local storage uses a shared 1 MiB budget with LRU eviction of older rooms while reserving quota for extension settings; if writes fail, a notice with a retry action appears outside the list while messages stay readable in the current tab.
+
+### Changed
+
+- Set the minimum Chromium version to 111 to match the live-room and existing static `MAIN` world content scripts.
+
+## [v0.7.47](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.47) · 2026-12-09
+
+### Fixed
+
+- Fixed native song details being clipped out of view after clicking a song tag in the video page's HD split layout.
+
+## [v0.7.45](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.45) · 2026-12-08
+
+### Fixed
+
+- Hover previews on search results now follow the cover's smooth corners so the background no longer shows through.
+
 ## [v0.7.44](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.44) · 2026-12-08
 
 ### Added

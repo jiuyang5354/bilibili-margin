@@ -372,21 +372,25 @@ for (const theme of THEMES) {
       await cols.getByRole('radio',{name:'4 列',exact:true}).click();
       await panel.getByRole('tab',{name:'搜索与顶栏',exact:true}).click();
       await page.locator(`${root} .sd-head`).filter({has:page.locator('.sd-t',{hasText:'顶栏入口'})}).click();
-      const move=page.locator(`${root} [aria-label="收藏上移"]`);await move.click();await sleep(200);
-      const arranged=await page.locator(`${root} .top [aria-label="收藏"]`).evaluate(e=>Number(e.style.order));
-      if(arranged!==6)miss.push(`personal entry did not move before creator: ${arranged}`);
+      const move=page.locator(`${root} [aria-label="收藏上移"]`);await move.click();
+      await page.waitForFunction(() => document.getElementById('margin-root')?.shadowRoot
+        ?.querySelector('.top [aria-label="收藏"]')?.style.order === '6');
       if(!await move.evaluate(e=>e.getRootNode().activeElement===e))miss.push('reorder discarded keyboard focus');
       await page.locator(`${root} .sheet[aria-label="设置"] .sheet-x`).click();await sleep(300);
       await page.locator(`${root} .top [aria-label="收藏"]`).click();await page.locator(`${root} .gf-root`).first().waitFor();await sleep(800);
       const shelf=page.locator(`${root} .shelf`);
-      if(await shelf.evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length)!==4)miss.push('columns UI setting not applied');
+      const waitForColumns = n => page.waitForFunction(expected => {
+        const shelf = document.getElementById('margin-root')?.shadowRoot?.querySelector('.shelf');
+        return shelf && getComputedStyle(shelf).gridTemplateColumns.split(' ').length === expected;
+      }, n);
+      await waitForColumns(4);
       for(const n of [2,3,4]){
-        await seed({favColumns:n});await sleep(250);
+        await seed({favColumns:n});await waitForColumns(n);
         const r=await shelf.evaluate(e=>({columns:getComputedStyle(e).gridTemplateColumns.split(' ').length,right:e.getBoundingClientRect().right,folders:[...e.querySelectorAll('.gf-root')].map(n=>n.getBoundingClientRect().toJSON())}));
         if(r.columns!==n||r.folders.some(f=>f.right>r.right+1))miss.push(`${n} columns overflow: ${JSON.stringify(r)}`);
       }
       const folder=page.locator(`${root} .gf-root`).first();await folder.locator('.gf-hit').hover();await sleep(400);
-      if(await folder.evaluate(e=>getComputedStyle(e).getPropertyValue('--gf-lift').trim())!=='-96px')miss.push('hover did not use full expansion');
+      if(await folder.evaluate(e=>getComputedStyle(e).getPropertyValue('--gf-lift').trim())!=='-34px')miss.push('hover did not use the shallow preview');
       await folder.locator('.gf-key--more').click();
       if(!await page.getByRole('menuitem',{name:'查看全部视频',exact:true}).isVisible())miss.push('plain-dot menu unavailable');
       await page.keyboard.press('Escape');await folder.locator('.gf-hit').click();await page.locator(`${root} .fav-grid .card`).first().waitFor();

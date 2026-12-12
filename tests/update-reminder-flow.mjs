@@ -32,7 +32,8 @@ try {
   await installMocks(context);
   await context.route('https://api.github.com/repos/jiuyang5354/bilibili-margin/releases/latest', route => route.fulfill({
     contentType: 'application/json',
-    body: JSON.stringify({ tag_name: `v${nextVersion}`, name: `v${nextVersion}`, html_url: releaseUrl }),
+    headers: { 'access-control-allow-origin': '*' },
+    body: JSON.stringify({ tag_name: `v${nextVersion}`, name: `v${nextVersion}`, html_url: releaseUrl, draft: false, prerelease: false }),
   }));
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   await worker.evaluate(() => chrome.storage.local.set({ 'margin:settings': { intro: false, theme: 'light', bg: { mode: 'off' } } }));

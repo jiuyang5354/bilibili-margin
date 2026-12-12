@@ -24,7 +24,7 @@ let release, requests = 0;
 try {
   await context.route('https://api.github.com/repos/jiuyang5354/bilibili-margin/releases/latest', route => {
     requests++;
-    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(release) });
+    return route.fulfill({ json: release, headers: { 'access-control-allow-origin': '*' } });
   });
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   await worker.evaluate(() => chrome.storage.local.set({ 'margin:settings': { privacyExternal: true } }));
@@ -35,7 +35,7 @@ try {
     ['older-release', '0.52.0', 'v0.52.0', false],
     ['newer-display-name', nextVersion, `Preview ${nextVersion}`, true],
   ]) {
-    release = { tag_name: `v${tag}`, name: label, html_url: `https://github.com/jiuyang5354/bilibili-margin/releases/tag/v${tag}` };
+    release = { tag_name: `v${tag}`, name: label, html_url: `https://github.com/jiuyang5354/bilibili-margin/releases/tag/v${tag}`, draft: false, prerelease: false };
     await worker.evaluate(() => chrome.storage.local.remove('margin:update-check'));
     const before = requests;
     await page.goto(popup);

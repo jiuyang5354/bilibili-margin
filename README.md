@@ -81,7 +81,7 @@
 
 稳定版可从上方商店或 [GitHub Latest](https://github.com/jiuyang5354/bilibili-margin/releases/latest) 安装。想试用 [dev 分支](https://github.com/jiuyang5354/bilibili-margin/tree/dev) 的改动，请登录 GitHub，打开[开发版构建记录](https://github.com/jiuyang5354/bilibili-margin/actions/workflows/build.yml?query=branch%3Adev+event%3Apush)，选择最近一次成功的构建，在 **Artifacts** 下载并解压 **dev-preview**。
 
-- Chrome / Edge：再解压其中的 `margin.zip`，在扩展管理页开启开发者模式，加载含 `manifest.json` 的文件夹。
+- Chrome / Edge（Chromium 111 及以上）：再解压其中的 `margin.zip`，在扩展管理页开启开发者模式，加载含 `manifest.json` 的文件夹。
 - Firefox：在 `about:debugging#/runtime/this-firefox` 临时载入其中的 `margin-firefox.zip`，重启浏览器后需重新载入。
 
 尝鲜包按提交构建，反馈时请附上构建记录链接。日常 PR 和稳定版发布流程见[贡献指南](CONTRIBUTING.md)。
@@ -122,7 +122,7 @@
 
 ### 会自动更新吗？
 
-手动加载的解压版需要按上面的步骤更新；弹窗会提示 GitHub 新版本。从 Edge 商店安装的版本由浏览器分发审核通过的更新。
+手动加载的解压版需要按上面的步骤更新。允许外部辅助服务后，弹窗会提示 GitHub 新版本。遇到 GitHub API 限流时，设置会显示重试时间，也可选择授权按 GitHub 发布页检查，或打开 Gitee 下载页。从 Edge 商店安装的版本由浏览器分发审核通过的更新。
 
 ### 动态背景是否一直运行？
 
