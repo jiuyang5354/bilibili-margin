@@ -19,6 +19,34 @@ try {
   await ctx.addInitScript(() => sessionStorage.setItem('margin:intro-played', '1'));
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker'), page = ctx.pages()[0];
   page.on('pageerror', e => errors.push(e.message));
+  // #351: native header re-mounted outside its SSR wrapper, or a second navbar injected later.
+  for (const url of ['https://www.bilibili.com/video/BV1mdxN68E7F/', 'https://search.bilibili.com/all?keyword=test']) {
+    await ctx.route(url + '**', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+      <body style="height:2400px"><header id="bili-header-container">native</header>
+      <div class="search-header"><input></div><nav class="custom-navbar" role="navigation">local tabs</nav></body>` }));
+    await page.goto(url);
+    await page.locator('#margin-watch-top .top').waitFor();
+    assert.equal(await page.locator('#bili-header-container').isVisible(), false, url);
+    for (const y of [0, 800, 0]) {
+      await page.evaluate(y => {
+        scrollTo({ top: y, behavior: 'instant' });
+        document.querySelector('#bili-header-container')?.remove();
+        document.querySelector('#late-bars')?.remove();
+        document.body.insertAdjacentHTML('afterbegin', `<div id="late-bars">
+          <div class="bili-header bili-header--mini">mini</div>
+          <div class="bili-header__bar">menu</div>
+          <div class="custom-navbar" role="navigation"><div class="custom-navbar-items" role="list">extra</div></div></div>`);
+      }, y);
+      assert.equal(await page.locator('#late-bars > :visible').count(), 0, url + ' at ' + y);
+      assert(await page.locator('.search-header input').isVisible());
+      assert(await page.locator('nav.custom-navbar').isVisible());
+      assert(await page.locator('#margin-watch-top .top').isVisible());
+    }
+    await page.goto(url + (url.includes('?') ? '&' : '?') + 'margin=off');
+    assert(await page.locator('#bili-header-container').isVisible());
+    await ctx.unroute(url + '**');
+  }
+  console.log('PASS watch and search suppress duplicate headers on load, scroll and remount; original mode preserved');
   for (const theme of ['light', 'dark']) for (const glass of ['soft', 'liquid']) {
     await sw.evaluate(s => chrome.storage.local.set({ 'margin:settings': s }), { theme, glass, radius: glass === 'soft' ? 0 : 100, intro: false });
     for (const [name, url, host] of [
