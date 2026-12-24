@@ -3,6 +3,7 @@
  */
 import { BATCH_DEFAULT, clampBatchSize } from './batch';
 import { isGlassPreset, type GlassPreset } from './glass';
+import { MAX_PINNED_ZONES, ZONES } from './zones';
 import { DEFAULT_SHORTCUTS, normalizeShortcuts, type ShortcutMap } from './shortcuts';
 import { clampWallpaperBlur, clampWallpaperRate, isWallpaperFit, isWallpaperRotate, type WallpaperFit, type WallpaperRotate } from './wallpaper';
 
@@ -154,6 +155,7 @@ export interface Settings {
   /** 顶栏入口（v0.47.1，评论区：想隐藏分区、大会员这些、调顺序）：隐藏的入口名；B 站入口的顺序 */
   headHide: string[];
   headOrder: string[];
+  pinnedZones: string[];
   headLabels: boolean;
   courseEnabled: boolean;
   feedLayout: 'classic' | 'sidebar';
@@ -285,6 +287,7 @@ export const DEFAULTS: Settings = {
   monoNum: true,
   headHide: [],
   headOrder: [],
+  pinnedZones: [],
   courseEnabled: false,
   headLabels: false,
   feedLayout: 'classic',
@@ -350,6 +353,10 @@ function strList(v: unknown): string[] {
   return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.length <= 16))].slice(0, 20) : [];
 }
 
+function pinnedZones(value: unknown): string[] {
+  return strList(value).filter(title => ZONES.some(([name]) => name === title)).slice(0, MAX_PINNED_ZONES);
+}
+
 /** 设置在 chrome.storage.local 里的键；其他模块一律 import，不要手写字面量 */
 export const SETTINGS_KEY = 'margin:settings';
 export const BG_IMAGE_KEY = 'margin:bg-image';
@@ -382,6 +389,7 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     monoNum: r.monoNum !== false,
     headHide: strList(r.headHide),
     headOrder: strList(r.headOrder),
+    pinnedZones: pinnedZones(r.pinnedZones),
     headLabels: r.headLabels === true,
     courseEnabled: r.courseEnabled === true,
     feedLayout: r.feedLayout === 'sidebar' ? 'sidebar' : 'classic',
@@ -550,6 +558,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (typeof r.bodyFont === 'string') out.bodyFont = cleanFont(r.bodyFont);
   if (Array.isArray(r.headHide)) out.headHide = strList(r.headHide);
   if (Array.isArray(r.headOrder)) out.headOrder = strList(r.headOrder);
+  if (Array.isArray(r.pinnedZones)) out.pinnedZones = pinnedZones(r.pinnedZones);
   if (typeof r.headLabels === 'boolean') out.headLabels = r.headLabels;
   if (typeof r.courseEnabled === 'boolean') out.courseEnabled = r.courseEnabled;
   out.shortcuts = normalizeShortcuts(r.shortcuts);

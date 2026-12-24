@@ -5,6 +5,11 @@ import {
 } from '../../src/shared/settings';
 import { DEFAULT_SHORTCUTS } from '../../src/shared/shortcuts';
 
+it('keeps at most three unique known pinned zones in selection order', () => {
+  expect(DEFAULTS.pinnedZones).toEqual([]);
+  expect(sanitizeSettings({ pinnedZones: ['游戏', '未知', '游戏', '国创', '音乐', '电影'] })?.pinnedZones).toEqual(['游戏', '国创', '音乐']);
+});
+
 /** chrome.storage.local 的最小模拟：loadSettings / saveSettings 只用到 get(KEY) / set */
 const store = new Map<string, unknown>();
 const setChromeMock = () => {

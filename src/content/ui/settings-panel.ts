@@ -7,6 +7,7 @@ import type { BgMode, ClassicSource, HomeBit, HomeSection, Settings, ShaderId, T
 import { BG_IMAGE_KEY, clampPaletteSpeed, cleanFont, DEFAULTS, HOME_SECTION_NAMES, REDESIGN_PAGES, REDESIGN_LABELS, normalizeHomeOrder, replaceSettings, resetSettings, sanitizeSettings, saveSettings, setSettingsMembership } from '../../shared/settings';
 import { BG_WALLPAPER_SUMMARY_KEY, clampWallpaperBlur, clampWallpaperRate, WALLPAPER_RATES, type WallpaperFit, type WallpaperRotate, type WallpaperSummary } from '../../shared/wallpaper';
 import { sanitizeActivity } from '../../shared/activity';
+import { MAX_PINNED_ZONES, ZONES } from '../../shared/zones';
 import { formatShortcut } from '../../shared/shortcuts';
 import { exportActivity, importActivity } from '../footprint/store';
 import { compressImage } from '../bg/background';
@@ -193,8 +194,21 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const headList = h('div', { class: 'hl', role: 'list', 'aria-label': '顶栏入口' });
   const movable = [...SITE_LINKS.map((l) => [l.title,l.icon]),...OWN.filter(([title]) => title !== '投稿')];
   const siteOrder = (st: Settings) => [...st.headOrder.filter((t) => movable.some(([label]) => label === t)),...movable.map(([label]) => label).filter((t) => !st.headOrder.includes(t))];
+  let zoneOrder = s0.pinnedZones;
+  const zonePills = pillToggles<string>(ZONES.map(([name]) => [name, name]), zoneOrder, (_, name, enabled) => {
+    if (enabled && zoneOrder.length >= MAX_PINNED_ZONES) {
+      zonePills.set(zoneOrder);
+      say(`最多固定 ${MAX_PINNED_ZONES} 个分区，请先取消一个`);
+      return;
+    }
+    zoneOrder = enabled ? [...zoneOrder, name] : zoneOrder.filter(t => t !== name);
+    void save({ pinnedZones: zoneOrder }).then(paintHead);
+  });
+  zonePills.setAttribute('aria-label', '固定常用分区');
   let paintedHead = '';
   const paintHead = (st = get()) => {
+    zoneOrder = st.pinnedZones;
+    zonePills.set(zoneOrder);
     const key = JSON.stringify([st.headOrder, st.headHide, st.courseEnabled]);
     if (key === paintedHead) return;
     paintedHead = key;
@@ -223,7 +237,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     if (focusLabel) [...headList.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.getAttribute('aria-label') === focusLabel && !b.disabled)?.focus({ preventScroll:true });
   };
   paintHead();
-  const headReset = h('button', { type: 'button', class: 'ghost small', onclick: () => save({ headHide: [], headOrder: [], courseEnabled: DEFAULTS.courseEnabled }).then(paintHead) }, h('span', {}, '恢复默认'));
+  const headReset = h('button', { type: 'button', class: 'ghost small', onclick: () => save({ headHide: [], headOrder: [], pinnedZones: [], courseEnabled: DEFAULTS.courseEnabled }).then(paintHead) }, h('span', {}, '恢复默认'));
   const zoomS = segmented<string>([['100', '100%'], ['110', '110%'], ['120', '120%']], String(s0.zoom), (v) => save({ zoom: Number(v) as 100 | 110 | 120 }));
   const radS = segmented<string>([['0', '直角'], ['50', '小'], ['100', '默认'], ['150', '大']], String(s0.radius), (v) => save({ radius: Number(v) as 0 | 50 | 100 | 150 }));
   const opacityS = stepSlider([-1, ...Array.from({length: 101}, (_, i) => i)], s0.commentOpacity,
@@ -837,6 +851,9 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('悬停指示', '指示条跟随鼠标移到的顶栏图标；关闭后跟随点击', hoverT),
     row('顶栏显示文字', '在快捷入口图标旁显示名称，默认关闭', labelsT),
     row('顶栏固定在页面顶部', '开启后顶栏停留在页面最上方随页面滚走，不再跟随滚动悬浮遮挡内容', headerStaticT),
+    drawer('常用分区', s => s.pinnedZones.join(' · ') || '未固定',
+      h('p', { class: 'sd-note' }, '按选择顺序固定在首页图标旁，最多 3 个。再次点击取消固定，窄屏时从分区菜单进入。'),
+      zonePills),
     drawer('顶栏入口', s => { const n = s.headHide.length + Number(!s.courseEnabled); return n ? `已隐藏 ${n} 个` : '全部显示'; },
       h('p', { class: 'sd-note' }, '「课程」默认关闭，开启后显示顶栏书本入口，并应用课程列表与播放页样式。「听歌」仅显示在播放页顶栏，关闭后仍可通过命令面板使用聆听模式。「足迹」位于首页顶栏。「原版」位于播放、搜索及其他换肤页顶栏。可用箭头调整入口顺序'),
       headList, h('div', { class: 'hl-foot' }, headReset)));
@@ -948,6 +965,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [batchPrefetchT, 'batchPrefetch'], [batchRefreshT, 'batchRefresh'], [tabRefreshT, 'tabRefresh'],
     [searchStyle, 'searchStyle'], [palSpeedIn, 'paletteSpeed'], [hideHotT, 'hideHotSearch'], [cmdKT, 'cmdK'],
     [searchCmdBtnT, { headHide: [SEARCH_COMMAND_ENTRY] }],
+    [zonePills, 'pinnedZones'],
     [hoverT, 'headHover'], [labelsT, 'headLabels'], [headerStaticT, 'headerStatic'], [headList, 'headHide', 'headOrder', 'courseEnabled'],
     [videoProgressT, 'videoProgress'], [videoProgressModeS, 'videoProgressMode'],
     [watchHeaderHideT, 'watchHeaderHide'], [watchHdLayoutT, 'watchHdLayout'], [watchHdWidthS, 'watchHdWidth'], [watchHdTabS, 'watchHdTab'], [glowT, 'videoGlow'], [endRecsT, 'hideEndRecs'], [cornersT, 'playerCorners'], [rtxCompatT, 'rtxCompat'], [hdrEnhanceT, 'hdrEnhance'],

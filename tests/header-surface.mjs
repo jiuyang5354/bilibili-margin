@@ -201,6 +201,27 @@ try {
   assert.equal(await listen.isVisible(), true, 'listening entry should be visible by default');
   await page.locator('#margin-watch-top .hd-settings').click();
   await page.getByRole('tab', { name: '搜索与顶栏', exact: true }).click();
+  const pins = page.locator('#margin-watch-top .zone-pins');
+  assert.equal(await pins.isVisible(), false);
+  const openPins = page.getByRole('button', { name: /常用分区/ });
+  await openPins.click();
+  const choices = page.getByRole('group', { name: '固定常用分区' });
+  for (const name of ['游戏', '国创', '纪录片', '电影']) await choices.getByRole('button', { name, exact: true }).click();
+  await pins.locator('a').nth(2).waitFor();
+  assert.deepEqual(await pins.locator('a').allTextContents(), ['游戏', '国创', '纪录片']);
+  assert.equal(await pins.locator('a').nth(1).getAttribute('href'), 'https://www.bilibili.com/guochuang/');
+  await page.reload();
+  await pins.locator('a').nth(2).waitFor();
+  for (const width of [1920, 1440, 1320, 1024]) {
+    await page.setViewportSize({width, height:960});
+    assert.equal(await pins.isVisible(), width >= 1320);
+    assert(await page.locator('#margin-watch-top .top').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'header overflow at ' + width);
+  }
+  assert(await page.locator('#margin-watch-top .et-btn[aria-label="分区"]').isVisible());
+  await page.setViewportSize({width:1920,height:960});
+  await page.locator('#margin-watch-top .hd-settings').click();
+  await page.getByRole('tab', { name: '搜索与顶栏', exact: true }).click();
+  console.log('PASS pins persist in selection order, cap at three and collapse on narrow screens');
   await page.getByRole('button', { name: /顶栏入口/ }).click();
   const listenToggle = page.getByRole('switch', { name: '顶栏显示听歌', exact: true });
   assert.equal(await listenToggle.getAttribute('aria-checked'), 'true');

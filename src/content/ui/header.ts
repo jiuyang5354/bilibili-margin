@@ -4,6 +4,7 @@
  */
 import { every } from '../sched';
 import { loadSettings, onSettingsChange, type Settings } from '../../shared/settings';
+import { ZONES } from '../../shared/zones';
 import { nav } from '../api/http';
 import { positiveId } from '../../shared/json';
 import { LOGOUT_KEY, sessionEvents, account, dynamicUpdates, resetDynamicBaseline, unreadTotal } from '../api/account';
@@ -197,7 +198,15 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: (theme: BinaryTheme)
     if (label === '消息') msgPop = pop;
   }
   // 默认保留旧版顺序；自定义排序包含个人入口时，各项按同一序列排列。
+  const pins = h('nav', { class: 'zone-pins lg', 'aria-label': '常用分区' });
+  const paintPins = (titles: string[]) => {
+    pins.replaceChildren(...titles.map(title => {
+      const [, path] = ZONES.find(([name]) => name === title)!;
+      return h('a', { href: `https://www.bilibili.com/${path}`, target: '_blank', rel: 'noopener' }, title);
+    }));
+  };
   const applyPrefs = (st: Settings) => {
+    paintPins(st.pinnedZones);
     tabsNav.el.classList.toggle('et-labels', st.headLabels);
     upload.hidden = st.headHide.includes('投稿');
     if (command) command.hidden = st.headHide.includes(SEARCH_COMMAND_ENTRY);
@@ -219,14 +228,14 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: (theme: BinaryTheme)
   onSettingsChange((n, p) => {
     if (n.headHover !== p.headHover) tabsNav.setHover(n.headHover);
     if (n.cmdK !== p.cmdK || n.shortcuts.commandPalette !== p.shortcuts.commandPalette) syncShortcut(n.cmdK, n.shortcuts.commandPalette);
-    if (n.courseEnabled !== p.courseEnabled || n.headLabels !== p.headLabels || n.headHide.join() !== p.headHide.join() || n.headOrder.join() !== p.headOrder.join()) applyPrefs(n);
+    if (n.courseEnabled !== p.courseEnabled || n.headLabels !== p.headLabels || n.headHide.join() !== p.headHide.join() || n.headOrder.join() !== p.headOrder.join() || n.pinnedZones.join() !== p.pinnedZones.join()) applyPrefs(n);
   });
   // 屏蔽词/隐藏广告变化后，悬停列表的 60 秒缓存要失效
   o.filter?.onChange(() => popHandles.forEach((p) => p.invalidate()));
   const sunMoon = createSunMoon(o.onTheme, o.onThemeReveal);
   const settingsBtn = o.onSettings ? createSettingsButton(o.onSettings) : null;
   const el = h('header', { class: 'top' },
-    h('a', { class: 'brand', href: 'https://www.bilibili.com/', title: '首页', 'aria-label': '首页' }, tv()),
+    h('div', { class: 'top-start' }, h('a', { class: 'brand', href: 'https://www.bilibili.com/', title: '首页', 'aria-label': '首页' }, tv()), pins),
     search,
     h('div', { class: 'acts' }, tabsNav.el, sunMoon.el, settingsBtn, upload, userSlot),
   );
