@@ -107,6 +107,12 @@ try {
   await custom.press('Enter');
   assert.equal(await rate(), 2.35);
   assert.equal(await button.locator('.m-speed-value').textContent(), '2.35×');
+  for (const key of ['Enter', 'Tab']) {
+    await custom.fill('');
+    await custom.press(key);
+    assert.equal(await rate(), 2.35, 'empty custom rate should not change playback');
+    assert.equal(await custom.inputValue(), '2.35');
+  }
   await custom.fill('99');
   await custom.press('Enter');
   assert.equal(await rate(), 16);

@@ -389,7 +389,7 @@ export class VideoSpeedController {
 
   private commitCustom(announce = true): void {
     if (this.committing) return;
-    const rate = Number(this.customInput.value);
+    const rate = this.customInput.valueAsNumber;
     if (!Number.isFinite(rate)) {
       this.customInput.value = String(this.current());
       return;

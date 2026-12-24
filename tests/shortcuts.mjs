@@ -93,6 +93,19 @@ try {
   assert.equal((await stored()).shortcuts.speedUp, 'C');
   checks.push('duplicate shortcuts are rejected with a clear warning');
 
+  await speedUp.click();
+  await page.keyboard.press('x');
+  await waitStored('shortcuts.speedUp', 'X');
+  await speedDown.click();
+  await page.keyboard.press('Backspace');
+  assert.match(await toast.textContent(), /已被「倍速加速」占用/);
+  await page.keyboard.press('Escape');
+  assert.equal((await stored()).shortcuts.speedDown, 'V');
+  await speedUp.click();
+  await page.keyboard.press('Delete');
+  await waitStored('shortcuts.speedUp', 'C');
+  checks.push('reset rejects occupied defaults and restores free ones');
+
   const hdr = dialog.getByRole('button', { name: /HDR 增强快捷键/ });
   await hdr.click();
   await page.keyboard.press('Alt+J');

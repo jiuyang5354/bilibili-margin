@@ -100,12 +100,8 @@ export function createShortcutSettings(
         cancelRecording();
         return;
       }
-      if ((event.key === 'Backspace' || event.key === 'Delete') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
-        const reset = { ...current, [recording]: DEFAULT_SHORTCUTS[recording] };
-        commit(reset, `已恢复「${ITEMS[recording].label}」默认快捷键`);
-        return;
-      }
-      const captured = captureShortcut(event);
+      const reset = (event.key === 'Backspace' || event.key === 'Delete') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+      const captured = reset ? { binding: DEFAULT_SHORTCUTS[recording] } : captureShortcut(event);
       if (captured.pending) {
         button.replaceChildren('继续按键…');
         return;
@@ -122,7 +118,9 @@ export function createShortcutSettings(
         return;
       }
       const action = recording;
-      commit({ ...current, [action]: binding }, `已设置「${ITEMS[action].label}」为 ${formatShortcut(binding)}`);
+      commit({ ...current, [action]: binding }, reset
+        ? `已恢复「${ITEMS[action].label}」默认快捷键`
+        : `已设置「${ITEMS[action].label}」为 ${formatShortcut(binding)}`);
     }, { capture: true, signal });
     document.addEventListener('pointerdown', (event) => {
       if (event.target instanceof Node && button.contains(event.target)) return;
