@@ -551,6 +551,38 @@ html.margin-reduce .sp-menu { animation: none; }
 .fd-up[aria-pressed="true"] img, .fd-up[aria-pressed="true"] .fd-up-all { box-shadow: 0 0 0 2px var(--canvas), 0 0 0 3.5px var(--ink); }
 .fd-up.fresh::after { content: ""; position: absolute; top: 6px; right: 10px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--canvas); }
 .fd-bar { flex-wrap: wrap; gap: 8px 16px; margin-top: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.fd-group { position: relative; flex: none; }
+.fd-group[hidden] { display: none; }
+.fd-group-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: 190px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--surface) 74%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow: var(--sh-xs); color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer;
+  transition: background-color .2s var(--ease-out), color .2s var(--ease-out);
+}
+.fd-group-btn:hover, .fd-group-btn[aria-expanded="true"] { background: var(--chip); color: var(--ink); }
+.app[data-glass="flat"] .fd-group-btn { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.fd-group-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-group-chev { display: grid; place-items: center; flex: none; width: 14px; height: 14px; transition: transform .2s var(--ease-out); }
+.fd-group-chev svg { display: block; width: 14px; height: 14px; }
+.fd-group-btn[aria-expanded="true"] .fd-group-chev { transform: rotate(180deg); }
+.fd-group-menu {
+  position: absolute; top: calc(100% + 8px); left: 0; z-index: 30; width: max-content; min-width: 210px;
+  max-width: min(300px, calc(100vw - 24px)); padding: 6px; border-radius: 16px; background: var(--surface);
+  box-shadow: var(--ring), var(--sh-md); transform-origin: top left; animation: sp-menu-in .2s var(--ease-out);
+}
+.fd-group-menu[hidden] { display: none; }
+html.margin-reduce .fd-group-menu { animation: none; }
+.fd-group-list { position: relative; max-height: min(320px, calc(100vh - 160px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.fd-group-item {
+  display: flex; width: 100%; height: 36px; align-items: center; gap: 10px; padding: 0 12px; border: 0; border-radius: 10px;
+  background: none; font: inherit; font-size: 13.5px; color: var(--ink); text-align: left; cursor: pointer;
+  transition: background-color .15s var(--ease-out);
+}
+.fd-group-item:hover, .fd-group-item:focus-visible { background: var(--chip); outline: none; }
+.fd-group-item[aria-selected="true"] { background: var(--chip); font-weight: 600; }
+.fd-group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-group-count { font: 400 12px/1 var(--mono); font-style: normal; color: var(--faint); }
 .fd-bar-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
 .fd-bar-acts button {
   display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px;

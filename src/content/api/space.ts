@@ -276,6 +276,43 @@ export async function followTags(): Promise<FollowTag[]> {
   const tags = await getJSON<{ tagid: BiliId; name: string; count: number }[] | null>('/x/relation/tags');
   return (tags ?? []).filter(t => positiveId(t.tagid)).map(t => ({ id: String(t.tagid), name: String(t.name), count: Number(t.count) || 0 }));
 }
+
+/** 动态页分组筛选的分组列表：含特别关注(-10)与默认分组(0)，其余为自建分组；特别关注排第一、默认第二 */
+export type FollowGroup = FollowTag;
+const GROUP_ORDER = new Map([['-10', 0], ['0', 1]]);
+export async function followGroups(): Promise<FollowGroup[]> {
+  const tags = await getJSON<{ tagid: BiliId; name: string; count: number }[] | null>('/x/relation/tags');
+  const seen = new Set<string>();
+  const groups: FollowGroup[] = [];
+  for (const t of tags ?? []) {
+    const id = String(t.tagid);
+    if (!/^-?\d+$/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    groups.push({ id, name: String(t.name ?? ''), count: Number(t.count) || 0 });
+  }
+  return groups.sort((a, b) => (GROUP_ORDER.get(a.id) ?? 2) - (GROUP_ORDER.get(b.id) ?? 2));
+}
+
+/**
+ * 某分组的成员 mid 列表（懒加载时调用）：特别关注走 /tag/special 一次取齐；
+ * 其余分页拉 /tag，按分组声明的 count 收口（服务端可能截短 ps，不能只以短页判完），上限 200 页防失控。
+ */
+export async function followGroupMembers(group: FollowGroup): Promise<string[]> {
+  if (group.id === '-10') {
+    const mids = await getJSON<BiliId[] | null>('/x/relation/tag/special');
+    return [...new Set((mids ?? []).map(String).filter(m => { const n = positiveId(m); return n !== undefined; }))];
+  }
+  const ps = 20;
+  const mids = new Set<string>();
+  for (let pn = 1; pn <= 200; pn++) {
+    const list = await getJSON<any[]>('/x/relation/tag', { tagid: group.id, pn, ps });
+    if (!list?.length) break;
+    for (const u of list) { const mid = positiveId(u?.mid); if (mid) mids.add(String(mid)); }
+    if (group.count > 0 && mids.size >= group.count) break;
+    if (list.length < ps && group.count <= 0) break;
+  }
+  return [...mids];
+}
 /** 这个 UP 当前所在的分组 id（默认分组为空） */
 export async function userTags(mid: BiliId): Promise<string[]> {
   const tags = await getJSON<Record<string, unknown> | null>('/x/relation/tag/user', { fid: mid });
