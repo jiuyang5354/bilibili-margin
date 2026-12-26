@@ -401,7 +401,8 @@ html.margin-reduce .sp-menu { animation: none; }
 .wh-emote img { width: 25px; height: 25px; object-fit: contain; }
 .wh-emote.big { grid-column: span 2; }
 .wh-emote.big img { width: 56px; height: 56px; }
-.wh-emote-text { font-size: 12px; overflow-wrap: anywhere; }
+.wh-emote.text-only { grid-column: span 4; min-width: 0; min-height: 36px; aspect-ratio: auto; grid-template-columns: minmax(0,1fr); }
+.wh-emote-text { font-size: 13px; line-height: 20px; white-space: pre; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .wh-emoji-empty { grid-column: 1/-1; margin: 0; padding: 24px 14px; color: var(--muted); font-size: 13px; }
 :is(.wh-m, .ms-row) .wh-inline-emote { display: inline; width: 20px; height: 20px; border-radius: 0; object-fit: contain; vertical-align: text-bottom; }
 :is(.wh-m, .ms-row) .wh-inline-emote.big { width: 50px; height: 50px; }
