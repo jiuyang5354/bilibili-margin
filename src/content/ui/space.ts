@@ -23,6 +23,7 @@ import { targetOfVideo, targetOfDyn } from '../filter-targets';
 import type { FilterTarget } from '../filter';
 import { openBili } from '../navigation';
 import { spaceArticles, spaceAudio, type SpaceContent } from '../api/space-content';
+import { favoriteDuration } from './favorite-duration';
 import { publicFolders, publicFolder, folderPlayUrl, folderUrl, folderVideos, type Folder } from '../api/fav';
 import { nav } from '../api/http';
 import { favoriteActions } from './favorite-actions';
@@ -56,6 +57,7 @@ export class SpaceApp {
   private collection: SpaceCollection | null = null;
   private collectionReverse = false;
   private collectionSort!: HTMLElement & { set(v: 'default' | 'reverse'): void };
+  private durationFilter?: ReturnType<typeof favoriteDuration>;
   private collectionHead!: HTMLElement;
   /** 搜索结果上方的合集入口（搜索命中合集名时出现，GitHub #113） */
   private hitBox!: HTMLElement;
@@ -464,12 +466,20 @@ export class SpaceApp {
   private openFolder(folder: Folder): void {
     this.clearQuery();
     this.folder = folder;
+    this.durationFilter = favoriteDuration(this.list, () => {
+      if (this.done || this.loading || this.pageFailed) return;
+      if (this.durationFilter?.active) this.showDurationMore();
+      else {
+        this.status.replaceChildren();
+        if (this.sentinel.getBoundingClientRect().top < innerHeight + 900) this.load();
+      }
+    });
     history.replaceState(null, '', `/${this.mid}/favlist?fid=${folder.id}`);
     this.collectionHead.replaceChildren(
       h('button', { class: 'ghost small', type: 'button', onclick: () => {
         this.clearQuery();
         this.folder = null; history.replaceState(null, '', `/${this.mid}/favlist`); this.reload();
-      } }, icon(ICONS.back), '收藏夹'), h('h2', {}, folder.title));
+      } }, icon(ICONS.back), '收藏夹'), h('h2', {}, folder.title), this.durationFilter.el);
     const link = { target: '_blank', rel: 'noopener' };
     if (folder.count > 0) {
       this.collectionHead.append(h('a', { class: 'btn small fav-play-all', href: folderPlayUrl(folder), ...link }, '播放全部'));
@@ -560,9 +570,13 @@ export class SpaceApp {
     this.load();
   }
 
+  private showDurationMore() {
+    this.status.replaceChildren(h('button', { type: 'button', class: 'ghost small', onclick: () => this.load(true) }, '加载更多视频'));
+  }
+
   private async load(manual = false): Promise<void> {
     if (this.loading || this.done) return;
-    if (this.pageFailed && !manual) return;
+    if (!manual && (this.pageFailed || (this.folder && this.durationFilter?.active && this.page > 1))) return;
     if (this.q && this.search && !manual) return;
     this.pageFailed = false;
     this.loading = true;
@@ -601,6 +615,7 @@ export class SpaceApp {
             if (this.contentSeen.has(video.bvid)) continue;
             this.contentSeen.add(video.bvid);
             const card = listMode ? this.row(video, this.contentSeen.size) : videoCard(video, this.contentSeen.size - 1, { compact: false });
+            this.durationFilter?.track(card, video.duration);
             if (own && !folder.kind) card.append(favoriteActions(video, folder, () => this.targets(), action => {
               if (action === 'copy') return;
               folder.count = Math.max(0, folder.count - 1);
@@ -613,6 +628,7 @@ export class SpaceApp {
             this.list.append(card);
           }
           this.done = !r.more;
+          if (r.more && this.durationFilter?.active) this.showDurationMore();
         } else if (this.q && this.isOwnSpace) {
           if (this.page === 1) {
             this.collectionHead.replaceChildren(

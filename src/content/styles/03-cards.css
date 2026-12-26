@@ -241,6 +241,11 @@
 .fav-search-scope[aria-pressed="true"] { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 .fav-search-scope:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
 .crumb .fav-play-all { margin-left: 0; }
+[data-duration-hidden] { display: none !important; }
+.fav-duration, .fav-duration-fields { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font: 12px/1.4 var(--sans); color: var(--muted); }
+.fav-duration-fields[hidden] { display: none; }
+.fav-duration input { width: 70px; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--chip); color: var(--ink); font: inherit; }
+.fav-duration [aria-pressed=true], .fav-duration output { color: var(--accent-text); }
 .fav-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 24px 16px; }
 .fav-manage-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--ink); }
 .fav-manage-bar:empty, .fav-manage-bar[hidden], .fav-manage-feedback:empty { display: none; }
