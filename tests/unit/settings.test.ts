@@ -3,6 +3,12 @@ import {
   loadSettings, saveSettings, resetSettings, onSettingsChange, writeSettings, sanitizeSettings, normalizeHomeOrder, setSettingsMembership, replaceSettings,
   cleanFont, cleanHost, DEFAULTS, clampPaletteSpeed, redesignEnabled,
 } from '../../src/shared/settings';
+import { DEFAULT_SHORTCUTS } from '../../src/shared/shortcuts';
+
+it('keeps at most three unique known pinned zones in selection order', () => {
+  expect(DEFAULTS.pinnedZones).toEqual([]);
+  expect(sanitizeSettings({ pinnedZones: ['游戏', '未知', '游戏', '国创', '音乐', '电影'] })?.pinnedZones).toEqual(['游戏', '国创', '音乐']);
+});
 
 /** chrome.storage.local 的最小模拟：loadSettings / saveSettings 只用到 get(KEY) / set */
 const store = new Map<string, unknown>();
@@ -160,6 +166,21 @@ describe('settings 迁移（merge / loadSettings）', () => {
     expect(sanitizeSettings({ videoProgressMode: 'floating' })?.videoProgressMode).toBe('floating');
     expect(sanitizeSettings({ videoProgressMode: 'other' })?.videoProgressMode).toBe('floating');
     expect(sanitizeSettings({ videoProgressMode: true })?.videoProgressMode).toBe('floating');
+  });
+  it('记住上次倍速默认关闭，导入和保存仅接受布尔值', async () => {
+    expect(DEFAULTS.rememberSpeed).toBe(false);
+    expect((await loadSettings()).rememberSpeed).toBe(false);
+    await saveSettings({ rememberSpeed: true });
+    expect((await loadSettings()).rememberSpeed).toBe(true);
+    expect(sanitizeSettings({ rememberSpeed: true })?.rememberSpeed).toBe(true);
+    expect(sanitizeSettings({ rememberSpeed: 'true' })?.rememberSpeed).toBe(false);
+  });
+  it('快捷键使用默认值，保存与导入会规范化并补齐缺失项', async () => {
+    expect((await loadSettings()).shortcuts).toEqual(DEFAULT_SHORTCUTS);
+    await saveSettings({ shortcuts: { ...DEFAULT_SHORTCUTS, speedDown: 'J' } });
+    expect((await loadSettings()).shortcuts.speedDown).toBe('J');
+    expect(sanitizeSettings({ shortcuts: { speedDown: 'j', hdrToggle: 'bad', commandPalette: 'Mod+P' } })?.shortcuts)
+      .toMatchObject({ speedDown: 'J', hdrToggle: DEFAULT_SHORTCUTS.hdrToggle, commandPalette: 'Mod+P' });
   });
   it('播放页 HD 分栏布局及右侧栏宽度 / 默认标签默认关闭并校验合法枚举', async () => {
     expect(DEFAULTS).toMatchObject({ watchHdLayout: false, watchHdWidth: 400, watchHdTab: 'comments' });

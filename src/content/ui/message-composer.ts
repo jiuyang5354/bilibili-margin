@@ -101,12 +101,15 @@ export function createMessageComposer(o: { me: Msg['sender']; to: Msg['sender'];
       const query = search.value.trim().toLowerCase();
       const items = query ? packs!.flatMap(p => p.emotes).filter(e => e.text.toLowerCase().includes(query)) : packs![pack]?.emotes ?? [];
       const seen = new Set<string>();
+      grid.scrollTop = 0;
       grid.replaceChildren(...items.filter(e => !seen.has(e.text) && !!seen.add(e.text)).map(e => {
-        const b = h('button', { class: `wh-emote${e.size === 2 ? ' big' : ''}`, type: 'button', 'aria-label': e.text, title: e.text },
+        const b = h('button', { class: `wh-emote${!e.url ? ' text-only' : e.size === 2 ? ' big' : ''}`, type: 'button', 'aria-label': e.text, title: e.text },
           e.url ? h('img', { src: e.url, alt: e.text, loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('span', { class: 'wh-emote-text' }, e.text));
         b.onclick = () => {
           if (editor.value().length - (end - start) + e.text.length > 500) { o.say('消息不能超过 500 字'); return; }
-          editor.insert(e.text, e); selectedEmotes.add(e.text); remember(); sync(); closePicker(); input.focus();
+          editor.insert(e.text, e.url ? e : undefined);
+          if (e.url) selectedEmotes.add(e.text);
+          remember(); sync(); closePicker(); input.focus();
         };
         return b;
       }));
@@ -116,12 +119,25 @@ export function createMessageComposer(o: { me: Msg['sender']; to: Msg['sender'];
     packs!.forEach((p, i) => { const b = h('button', { type: 'button', role: 'tab', 'aria-selected': String(!i), onclick: () => { pack = i; search.value = ''; paint(); } }, p.name); tabs.append(b); });
     search.oninput = paint;
     grid.addEventListener('keydown', (e) => {
-      const keys: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -8, ArrowDown: 8 };
+      const keys: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 };
       const buttons = [...grid.querySelectorAll<HTMLButtonElement>('button')];
       const index = buttons.indexOf(e.target as HTMLButtonElement);
       if (index < 0 || !(e.key in keys || e.key === 'Home' || e.key === 'End')) return;
       e.preventDefault(); const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : Math.max(0, Math.min(buttons.length - 1, index + keys[e.key]));
-      buttons[next]?.focus();
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        // Kaomoji, large stickers and regular images can share a row in search results.
+        const here = buttons[index];
+        const center = (b: HTMLElement) => b.offsetLeft + b.offsetWidth / 2;
+        let target = here, distance = Infinity;
+        for (let i = index + keys[e.key]; buttons[i]; i += keys[e.key]) {
+          const b = buttons[i];
+          if (b.offsetTop === here.offsetTop) continue;
+          if (target !== here && b.offsetTop !== target.offsetTop) break;
+          const dx = Math.abs(center(b) - center(here));
+          if (dx < distance) { target = b; distance = dx; }
+        }
+        target.focus();
+      } else buttons[next]?.focus();
     });
     panel.replaceChildren(search, tabs, grid); paint(); search.focus();
   };

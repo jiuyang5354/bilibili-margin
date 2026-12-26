@@ -26,10 +26,14 @@ html:not(.margin-has-bg) #margin-bg { display: none; }
 html.margin-has-bg.margin-skin body { background: transparent !important; }
 
 /* ── 通用：原生顶栏全部换成 MARGIN 顶栏，内容让出 72px ── */
-html.margin-search #bili-header-container, html.margin-search .bili-header,
+/* 播放和搜索页的迷你栏可能脱离首屏容器重新挂载。 */
+html:is(.margin-watch, .margin-search) :is(#bili-header-container, .bili-header, .bili-header__bar),
 html.margin-page #biliMainHeader, html.margin-page #bili-header-container, html.margin-page .bili-header,
 html.margin-page .international-header, html.margin-page #internationalHeader, html.margin-page .mini-header,
 html.margin-page .z-top-container, html.margin-page .bili-header-m { display: none !important; }
+/* 仅在映间顶栏挂载后隐藏同时注入的 Bilibili-Evolved 顶栏。 */
+html:is(.margin-watch, .margin-search):has(> #margin-watch-top)
+  .custom-navbar[role="navigation"]:has(> .custom-navbar-items[role="list"]) { display: none !important; }
 html.margin-search body, html.margin-page body { padding-top: 72px !important; }
 html.margin-skin #app, html.margin-skin #__next, html.margin-skin .popular-container,
 html.margin-skin .search-layout, html.margin-skin .search-content { background: transparent !important; }

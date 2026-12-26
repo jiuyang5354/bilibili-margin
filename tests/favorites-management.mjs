@@ -30,7 +30,7 @@ let secondDeleteStarted;
 const secondDelete = new Promise(resolve => { secondDeleteStarted = resolve; });
 const template = apiBody(resourcePath + 'list').data.medias;
 const media = (offset, length) => Array.from({ length }, (_, i) => ({
-  ...template[i % template.length], id: offset + i, bvid: `BV1AA4y1${String(offset + i).padStart(4, '0')}`, title: `收藏视频 ${offset + i}`,
+  ...template[i % template.length], duration: 60 * (i + 1), id: offset + i, bvid: `BV1AA4y1${String(offset + i).padStart(4, '0')}`, title: `收藏视频 ${offset + i}`,
 }));
 const resources = new Map([
   ['101', media(1000, 3)], ['202', media(2000, 24)], ['303', media(3000, 2)], ['404', media(4000, 1)], ['505', media(5000, 1)],
@@ -147,6 +147,16 @@ try {
 
   await open();
   await tile('101').locator('.gf-sheet-art[data-ready]').first().waitFor({ state: 'attached' });
+  await button('时长').click();
+  await sheet.getByLabel('最长时长（分钟）').fill('1');
+  assert.equal(await sheet.locator('.fav-grid .card:visible').count(), 1);
+  await button('批量管理').click();
+  await button('选择已加载视频').click();
+  assert.equal(await sheet.locator('.fav-batch-check input:checked').count(), 1);
+  await button('退出批量管理').click();
+  await sheet.locator('.fav-duration').getByRole('button',{name:'清除'}).click();
+  await button('时长').click();
+  assert.equal(await sheet.locator('.fav-grid .card:visible').count(), 3);
   assert.equal(await tile('101').locator('.gf-sheet-art[data-ready]').count(), 3);
   assert.equal(await tile('101').locator('.gf-back img[data-ready]').count(), 1);
   assert(await tile('101').locator('.gf-front').isVisible());

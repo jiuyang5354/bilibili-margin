@@ -17,6 +17,7 @@ import { HEADER_ICONS } from './header-icons';
 import { PageShell } from './shell';
 import { targetOfDyn } from '../filter-targets';
 import { uiReducedMotion as reducedMotion } from '../motion';
+import { followGroupMembers, followGroups, type FollowGroup } from '../api/space';
 import { createDynamicComposer } from './dynamic-composer';
 import { toast } from './controls';
 import { every } from '../sched';
@@ -32,6 +33,8 @@ function matchesTab(d: Dyn, tab: FeedTab): boolean {
   if (tab === 'pgc') return d.type.startsWith('DYNAMIC_TYPE_PGC') || d.type === 'DYNAMIC_TYPE_BANGUMI';
   return d.type === 'DYNAMIC_TYPE_ARTICLE';
 }
+/** 分组筛选时一页全量流可能零命中：自动连翻上限（空页熔断），超限停下等用户点「继续查找」 */
+const GROUP_AUTO_PAGES = 3;
 const ext = { target: '_blank', rel: 'noopener' };
 const face = (src: string, cls: string, w = 96) => h('img', { class: cls, src: src ? `${src}@${w}w_${w}h_1c.webp` : '', alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
 
@@ -66,6 +69,19 @@ export class FeedApp {
   private tabs!: HTMLElement;
   private followParent?: HTMLElement;
   private followingStarted = false;
+  /** 当前关注分组 tagid（'' = 全部分组）；与单选 UP 互斥 */
+  private group = '';
+  private groups: FollowGroup[] = [];
+  private groupsLoaded = false;
+  private groupsPromise: Promise<void> | null = null;
+  private readonly groupCache = new Map<string, Promise<Set<string>>>();
+  private groupRequest?: AbortController;
+  private totalFollowing = 0;
+  private groupWrap!: HTMLElement;
+  private groupBtn!: HTMLButtonElement;
+  private groupLabel!: HTMLElement;
+  private groupMenu!: HTMLElement;
+  private groupList!: HTMLElement;
 
   constructor(settings: Settings) {
     this.shell = new PageShell(settings, 'feed');
@@ -73,11 +89,14 @@ export class FeedApp {
     document.title = '动态 · 映间';
     const t = new URLSearchParams(location.search).get('tab');
     this.type = t === 'posts' || t === 'video' || t === 'pgc' || t === 'article' ? t : 'all';
+    const g = new URLSearchParams(location.search).get('group');
+    this.group = settings.feedGroupFilter && g && /^-?\d+$/.test(g) ? g : '';
     const signal = this.lifetime.signal;
     const dispose = () => {
       this.gen++;
       this.updateRequest?.abort();
       cancelAnimationFrame(this.fillFrame);
+      this.groupRequest?.abort();
       this.lifetime.abort();
     };
     onPersonalDispose(dispose, { once: true, signal });
@@ -90,6 +109,14 @@ export class FeedApp {
     this.shell.update(s);
     this.shell.app.style.setProperty('--margin-dfs', `${s.dynamicSize}px`);
     this.autoButton.setAttribute('aria-checked', String(s.feedAutoRefresh));
+    this.groupWrap.hidden = !s.feedGroupFilter;
+    if (!s.feedGroupFilter) this.setGroupOpen(false);
+    if (!s.feedGroupFilter && this.group) {
+      this.group = '';
+      this.syncGroupUI();
+      this.writeGroupParam();
+      this.reload();
+    }
     this.syncHot();
     this.applyLayout();
     const box = this.shell.app.querySelector<HTMLElement>('.fd-follows');
@@ -135,6 +162,29 @@ export class FeedApp {
       s.app.scrollTo({ top: 0, behavior: reducedMotion() ? 'instant' : 'smooth' });
       this.reload();
     } }, icon(ICONS.arrowUp), h('i', { 'aria-hidden': 'true' }), this.newLabel);
+    this.groupLabel = h('span', { class: 'fd-group-label' }, '全部分组');
+    this.groupBtn = h('button', {
+      class: 'fd-group-btn', type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': '按关注分组筛选动态',
+      onclick: () => this.setGroupOpen(this.groupMenu.hidden),
+    }, this.groupLabel, h('span', { class: 'fd-group-chev', 'aria-hidden': 'true' }, icon(ICONS.chevronDown))) as HTMLButtonElement;
+    this.groupList = h('div', { class: 'fd-group-list', role: 'listbox', 'aria-label': '关注分组' }, this.groupItem('', '全部分组'));
+    this.groupMenu = h('div', { class: 'fd-group-menu', hidden: true }, this.groupList);
+    this.groupWrap = h('div', { class: 'fd-group', hidden: !s.settings.feedGroupFilter }, this.groupBtn, this.groupMenu);
+    this.groupWrap.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !this.groupMenu.hidden) { this.setGroupOpen(false); this.groupBtn.focus(); return; }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const items = [...this.groupList.querySelectorAll<HTMLButtonElement>('.fd-group-item')];
+      const i = items.indexOf(e.target as HTMLButtonElement);
+      e.preventDefault();
+      if (i < 0) { this.setGroupOpen(true); return; }
+      items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+    });
+    this.groupWrap.addEventListener('focusout', e => {
+      if (e.relatedTarget && !this.groupWrap.contains(e.relatedTarget as Node)) this.setGroupOpen(false);
+    });
+    document.addEventListener('click', (e: Event) => {
+      if (!this.groupMenu.hidden && !e.composedPath().includes(this.groupWrap)) this.setGroupOpen(false);
+    }, { signal: this.lifetime.signal });
     let composer: ReturnType<typeof createDynamicComposer> | null = null;
     const post = h('button', { type: 'button', class: 'fd-post', onclick: () => {
       composer ??= createDynamicComposer(s.app, () => this.reload()); composer.open();
@@ -148,7 +198,7 @@ export class FeedApp {
         h('div', {}, h('div', { class: 'eyebrow' }, h('span', { class: 'en' }, 'Following'), h('span', {}, '关注的人')), h('h1', { class: 'fd-h1' }, '动态')),
         post),
       this.strip,
-      h('div', { class: 'bar-row fd-bar' }, this.tabs, h('div', { class: 'fd-bar-acts' }, refresh, this.autoButton)),
+      h('div', { class: 'bar-row fd-bar' }, this.groupWrap, this.tabs, h('div', { class: 'fd-bar-acts' }, refresh, this.autoButton)),
       this.newPill, this.list, this.status, this.sentinel);
     s.main.append(h('div', { class: 'fd' }, left, center, this.rightAside));
     attachTabsIndicator(this.tabs);
@@ -202,6 +252,8 @@ export class FeedApp {
   }
 
   private async pollUpdates(): Promise<void> {
+    // 分组模式下全量流的更新计数不准，按约定不提示（也不自动刷新）
+    if (this.group) { this.setPending(0); return; }
     if (this.lifetime.signal.aborted || document.hidden || this.host || !this.baseline || this.loading || this.updateRequest) return;
     const request = new AbortController();
     this.updateRequest = request;
@@ -280,6 +332,7 @@ export class FeedApp {
     const [a, st] = await Promise.all([account(), accountStat().catch(() => null)]);
     if (this.lifetime.signal.aborted) return;
     if (!a) { card.remove(); return; }
+    if (st?.following) this.totalFollowing = st.following;
     const space = `https://space.bilibili.com/${a.mid}`;
     const stat = (n: number | undefined, label: string, href: string) => h('a', { class: 'fd-stat', href, ...ext }, h('b', {}, n == null ? '—' : fmtCount(n)), h('span', {}, label));
     card.replaceChildren(
@@ -318,6 +371,13 @@ export class FeedApp {
   /** 切换只看某个 UP（0 = 全部），同步头像条选中态。固定可见的入口（侧栏布局的头像条、左侧关注列表）点完回到顶部；
    *  经典布局的头像条跟着内容滚，能点到它说明已经在顶部，不用滚。 */
   private selectUp(mid: BiliId, fromFixed: boolean): void {
+    // 选单个 UP 时清掉分组（两者都是作者范围筛选，只留一个）
+    if (this.group) {
+      this.group = '';
+      this.syncGroupUI();
+      this.setGroupOpen(false);
+      this.writeGroupParam();
+    }
     this.host = String(this.host) === String(mid) ? 0 : mid;
     if (fromFixed) this.shell.app.scrollTo({ top: 0, behavior: reducedMotion() ? 'instant' : 'smooth' });
     this.strip.querySelectorAll<HTMLElement>('.fd-up').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.mid === String(this.host))));
@@ -414,6 +474,101 @@ export class FeedApp {
       h('li', {}, h('a', { href: `https://search.bilibili.com/all?keyword=${encodeURIComponent(x.keyword)}`, ...ext }, h('i', { class: i < 3 ? 'hot' : '' }, String(i + 1).padStart(2, '0')), h('span', {}, x.name))))));
   }
 
+  private writeGroupParam(): void {
+    const u = new URL(location.href);
+    if (this.group) u.searchParams.set('group', this.group); else u.searchParams.delete('group');
+    history.replaceState(null, '', u);
+  }
+
+  private groupItem(id: string, name: string, count?: number): HTMLButtonElement {
+    const b = h('button', {
+      class: 'fd-group-item', type: 'button', role: 'option', 'aria-selected': String(id === this.group),
+      onclick: () => { this.setGroup(id); this.setGroupOpen(false); this.groupBtn.focus(); },
+    }, h('span', { class: 'fd-group-name' }, name),
+      count !== undefined ? h('i', { class: 'fd-group-count' }, String(count)) : null) as HTMLButtonElement;
+    b.dataset.group = id;
+    return b;
+  }
+
+  private syncGroupUI(): void {
+    const g = this.groups.find(x => x.id === this.group);
+    this.groupLabel.textContent = this.group && g ? g.name : '全部分组';
+    this.groupList.querySelectorAll<HTMLElement>('[data-group]').forEach(el => el.setAttribute('aria-selected', String(el.dataset.group === this.group)));
+  }
+
+  private setGroupOpen(open: boolean): void {
+    this.groupMenu.hidden = !open;
+    this.groupBtn.setAttribute('aria-expanded', String(open));
+    if (open) {
+      if (!this.groupsLoaded) {
+        this.groupList.textContent = '正在读取分组…';
+        void this.loadGroups().then(() => {
+          if (this.groupsLoaded && !this.groupMenu.hidden && !this.lifetime.signal.aborted) this.setGroupOpen(true);
+        });
+        return;
+      }
+      const sel = this.groupList.querySelector<HTMLElement>('[aria-selected="true"]');
+      // 只滚动列表本身（不用 scrollIntoView，免得连带页面一起跳）
+      sel?.focus({ preventScroll: true });
+      if (sel) this.groupList.scrollTop = Math.max(0, sel.offsetTop - this.groupList.clientHeight / 2 + sel.clientHeight / 2);
+    }
+  }
+
+  /** 切换关注分组（单选；与头像条单选 UP 互斥） */
+  private setGroup(id: string): void {
+    if (id === this.group) return;
+    this.group = id;
+    this.host = 0;
+    this.strip.querySelectorAll<HTMLElement>('.fd-up').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.mid === '0')));
+    this.syncGroupUI();
+    this.writeGroupParam();
+    this.reload();
+  }
+
+  /** 拉分组列表填下拉；URL 里的分组若已失效（不存在或空分组）自动清回全部。成员名单不预拉，选中时才拉。 */
+  private loadGroups(): Promise<void> {
+    if (this.groupsLoaded) return Promise.resolve();
+    this.groupsPromise ??= (async () => {
+      let ok = false;
+      try {
+        this.groups = this.shell.settings.feedGroupFilter ? await followGroups(this.lifetime.signal) : [];
+        this.groupsLoaded = true;
+        ok = true;
+      } catch { this.groups = []; this.groupsPromise = null; }
+      if (this.lifetime.signal.aborted) return;
+      this.groupList.replaceChildren(
+        this.groupItem('', '全部分组', this.totalFollowing || undefined),
+        ...this.groups.filter(g => g.count > 0).map(g => this.groupItem(g.id, g.name, g.count)));
+      // 拉取失败不算「分组失效」：保留 URL 参数，load() 里的成员拉取会报错并可重试
+      if (ok && this.group && !this.groups.some(g => g.id === this.group && g.count > 0)) {
+        this.group = '';
+        this.writeGroupParam();
+      }
+      this.syncGroupUI();
+      if (!ok) this.groupList.replaceChildren(h('button', { type: 'button', class: 'fd-group-item', onclick: () => this.setGroupOpen(true) }, '加载失败，点击重试'));
+    })();
+    return this.groupsPromise;
+  }
+
+  /** 当前分组成员 mid 集合；懒加载 + 本页缓存，失败清缓存以便重试 */
+  private groupMembers(): Promise<Set<string>> {
+    const g = this.groups.find(x => x.id === this.group);
+    if (!g) return Promise.reject(new Error('分组不存在'));
+    let p = this.groupCache.get(g.id);
+    if (!p) {
+      const request = new AbortController();
+      this.groupRequest = request;
+      p = followGroupMembers(g, request.signal).then(m => new Set(m));
+      p.catch(() => {
+        if (this.groupCache.get(g.id) === p) this.groupCache.delete(g.id);
+      }).finally(() => {
+        if (this.groupRequest === request) this.groupRequest = undefined;
+      });
+      this.groupCache.set(g.id, p);
+    }
+    return p;
+  }
+
   private setType(t: FeedTab): void {
     if (t === this.type) return;
     this.type = t;
@@ -431,6 +586,8 @@ export class FeedApp {
     this.updateRequest = null;
     this.baseline = '';
     this.setPending(0);
+    this.groupRequest?.abort();
+    if (this.groupRequest) this.groupCache.clear();
     this.seen.clear(); this.emptyPages = 0; this.offset = ''; this.done = false; this.loading = false;
     this.list.replaceChildren();
     this.status.textContent = '';
@@ -443,14 +600,26 @@ export class FeedApp {
     const gen = this.gen;
     const sk = Array.from({ length: this.offset ? 1 : 3 }, () => h('article', { class: 'dy sk' }, h('div', { class: 'line short' }), h('div', { class: 'line' }), h('div', { class: 'line' })));
     this.list.append(...sk);
+    let autoContinue = false;
     try {
-      const clientFilter = this.type === 'posts' || (!!this.host && this.type !== 'all');
+      // 复用原有动态流，转发按外层作者筛选。
+      let groupMembers: Set<string> | null = null;
+      if (this.group && !this.groupsLoaded) {
+        await this.loadGroups();
+        if (gen !== this.gen) return;
+        if (!this.groupsLoaded) throw new Error('暂时无法读取关注分组');
+      }
+      if (this.group) {
+        groupMembers = await this.groupMembers();
+        if (gen !== this.gen) return;
+      }
+      const clientFilter = this.type === 'posts' || (!!this.host && this.type !== 'all') || !!this.group;
       const requestType: FeedType = this.host || this.type === 'posts' ? 'all' : this.type;
       const r = await followFeed(requestType, this.offset, this.host, this.lifetime.signal);
       if (gen !== this.gen) return;
       if (!this.offset && !this.host && r.baseline) this.baseline = r.baseline;
       // 动态里转发的视频也按标签过滤：先预热标签，再编译保留条件
-      const items = clientFilter ? r.list.filter(d => matchesTab(d, this.type)) : r.list;
+      const items = clientFilter ? r.list.filter(d => matchesTab(d, this.type) && (!groupMembers || groupMembers.has(String(d.mid)))) : r.list;
       await this.shell.filter.prepare(items.map((d) => d.video?.bvid));
       if (gen !== this.gen) return;
       sk.forEach((n) => n.remove());
@@ -466,10 +635,15 @@ export class FeedApp {
       this.offset = r.offset;
       this.emptyPages = shown.length ? 0 : this.emptyPages + 1;
       if (!shown.length && !this.done && (clientFilter || this.emptyPages >= 3)) {
-        this.status.replaceChildren(h('button', { type: 'button', class: 'ghost', onclick: () => { this.status.replaceChildren(); void this.load(); } }, clientFilter ? `继续查找${TAB_LABEL[this.type]}` : '继续加载'));
-        return;
+        // 分组空页先自动连翻到上限再停，避免小分组要点很多次按钮
+        if (this.group && this.emptyPages < GROUP_AUTO_PAGES) autoContinue = true;
+        else {
+          const label = this.group ? `继续查找${this.groups.find(g => g.id === this.group)?.name ?? '分组'}` : clientFilter ? `继续查找${TAB_LABEL[this.type]}` : '继续加载';
+          this.status.replaceChildren(h('button', { type: 'button', class: 'ghost', onclick: () => { this.emptyPages = 0; this.status.replaceChildren(); void this.load(); } }, label));
+          return;
+        }
       }
-      if (this.done && !this.list.children.length) this.list.append(h('div', { class: 'ms-empty' }, h('p', {}, '这里还空着')));
+      if (this.done && !this.list.children.length) this.list.append(h('div', { class: 'ms-empty' }, h('p', {}, this.group ? '这个分组里还没有动态' : '这里还空着')));
       else if (this.done) this.status.textContent = '— 到底了 —';
     } catch (e) {
       if (gen !== this.gen) return;
@@ -481,6 +655,7 @@ export class FeedApp {
     } finally {
       if (gen === this.gen) this.loading = false;
     }
+    if (gen === this.gen && autoContinue) { void this.load(); return; }
     if (gen === this.gen) {
       cancelAnimationFrame(this.fillFrame);
       this.fillFrame = requestAnimationFrame(() => { if (gen === this.gen) this.fill(); });

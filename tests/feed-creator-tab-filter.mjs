@@ -16,6 +16,7 @@ const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'm
 });
 
 const results = [], errors = [];
+let tags = 0, members = 0, spaceRequests = 0, pages = 0, sparse = false;
 const post = (id, type, text) => ({
   id_str: id,
   type: `DYNAMIC_TYPE_${type}`,
@@ -31,12 +32,25 @@ const post = (id, type, text) => ({
 try {
   await installMocks(ctx, (raw) => {
     const u = new URL(raw);
+    if (u.pathname.endsWith('/feed/space')) spaceRequests++;
+    if (u.pathname === '/x/relation/tags') {
+      tags++;
+      return { code: 0, data: [{ tagid: 0, name: '默认分组', count: 1 }, { tagid: -10, name: '特别关注', count: 1 }] };
+    }
+    if (u.pathname === '/x/relation/tag/special') { members++; return { code: 0, data: [5001] }; }
+    if (u.pathname === '/x/relation/tag') { members++; return { code: 0, data: [{ mid: 9999 }] }; }
     if (u.pathname.includes('/web-dynamic/v1/portal')) {
       return { code: 0, data: { up_list: [{ mid: 5001, uname: '测试UP', face: 'https://i0.hdslb.com/bfs/face/test.jpg', has_update: false }], live_users: { count: 0, items: [] } } };
     }
     if (u.pathname.includes('/web-dynamic/v1/feed/all')) {
       const hostMid = Number(u.searchParams.get('host_mid') || 0);
       const offset = u.searchParams.get('offset') || '';
+      if (sparse && !hostMid) {
+        pages++;
+        const item = post(String(500 + pages), 'WORD', '分页' + pages);
+        if (pages === 4) item.modules.module_author.mid = 9999;
+        return { code: 0, data: { items: [item], has_more: pages < 4, offset: String(pages) } };
+      }
       if (hostMid === 5001) {
         // 第 1 页不含专栏，测试「专栏」标签的「继续查找专栏」续翻；第 2 页包含专栏与番剧。
         if (!offset) {
@@ -111,6 +125,49 @@ try {
   assert.equal(await list.getByText('视频投稿附言', { exact: true }).count(), 0);
   results.push('article tab offers continue-searching button on empty first page and loads matching page 2');
 
+  const group = root.locator('.fd-group-btn');
+  assert(await group.isHidden());
+  assert.equal(tags, 0);
+  await worker.evaluate(async () => {
+    const key = 'margin:settings';
+    await chrome.storage.local.set({ [key]: { ...(await chrome.storage.local.get(key))[key], feedGroupFilter: true } });
+  });
+  await page.goto('https://t.bilibili.com/');
+  await list.getByText('第二页正常动态').waitFor();
+  assert.equal(tags, 0);
+  await group.press('ArrowDown');
+  await root.getByRole('option', { name: /特别关注/ }).waitFor({ timeout: 5000 });
+  await page.screenshot({ path: join(out,'groups.png'), animations: 'disabled' });
+  assert.equal(members, 0);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await list.getByText('第二页正常动态').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('group'), '-10');
+  assert.equal(members, 1);
+  sparse = true;
+  await group.click();
+  await root.getByRole('option', { name: /默认分组/ }).click();
+  const more = root.getByRole('button', { name: '继续查找默认分组' });
+  await more.waitFor({ timeout: 5000 });
+  assert.equal(pages, 3);
+  await more.click();
+  await list.getByText('分页4').waitFor({ timeout: 5000 });
+  assert.equal(await list.getByText('分页1').count(), 0);
+  assert.equal(spaceRequests, 0);
+  await root.locator('.fd-ups .fd-up[data-mid="5001"]').click();
+  await list.getByText('纯文字动态正文').waitFor();
+  assert.equal(new URL(page.url()).searchParams.has('group'), false);
+  sparse = false;
+  await page.goto('https://t.bilibili.com/?group=-10');
+  await list.getByText('第二页正常动态').waitFor();
+  assert.equal(await group.innerText(), '特别关注');
+  await worker.evaluate(async () => {
+    const key = 'margin:settings';
+    await chrome.storage.local.set({ [key]: { ...(await chrome.storage.local.get(key))[key], feedGroupFilter: false } });
+  });
+  await group.waitFor({ state: 'hidden', timeout: 5000 });
+  assert.equal(new URL(page.url()).searchParams.has('group'), false);
+  results.push('optional groups load on demand, handle default ID 0, stop on page 3 and clear on UP selection');
   assert.deepEqual(errors, []);
   results.forEach((r) => console.log('PASS ' + r));
 } finally {

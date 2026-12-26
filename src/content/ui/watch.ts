@@ -14,7 +14,7 @@ import { toast } from './controls';
 import { addWatchLater } from '../api/search';
 import { resumeWatchLater } from '../api/watchlater-resume';
 import { createFavorites } from './favorites';
-import { COURSE_ENTRY, createHeader, type Header, SEARCH_COMMAND_ENTRY, SITE_LINKS } from './header';
+import { COURSE_ENTRY, createHeader, type Header, LISTEN_ENTRY, SEARCH_COMMAND_ENTRY, SITE_LINKS } from './header';
 import { attachPreview } from './preview';
 import { createSettingsPanel, type SettingsPanel } from './settings-panel';
 import type { Sheet } from './sheet';
@@ -44,6 +44,8 @@ import { WatchHdrController } from './watch-hdr';
 import { isCompactWatchViewport } from './watch-compact';
 import { WatchHdController } from './watch-hd';
 import type { VideoProgressController } from './video-progress';
+import { VideoSpeedController } from './video-speed';
+import { formatShortcut, isShortcutRecording, matchesShortcut, type ShortcutAction } from '../../shared/shortcuts';
 import { installRightDragGuard, isGestureContextMenu } from './gesture-guard';
 import type { SkinKind } from '../routes';
 
@@ -82,7 +84,9 @@ export class WatchSkin {
   private syncGlow?: () => void;
   private hdr?: WatchHdrController;
   private hd?: WatchHdController;
+  private videoSpeed?: VideoSpeedController;
   private videoProgress?: VideoProgressController;
+  private shortcutCommands: [Command, ShortcutAction][] = [];
   private music: Promise<{ open: () => void }> | null = null;
   private musicTheme?: SunMoon;
   private activeTheme?: SunMoon;
@@ -122,22 +126,27 @@ export class WatchSkin {
     const later = createLaterDrawer(() => this.app, this.filter);
     const enqueue = () => void addCurrentTrack().then(message => toast(this.app, message));
     if (isWatch) document.addEventListener('keydown', event => {
+      if (isShortcutRecording() || event.defaultPrevented || event.repeat || event.isComposing
+        || !matchesShortcut(event, this.settings.shortcuts.listenAdd)) return;
       const el = event.composedPath()[0];
-      if (event.defaultPrevented || event.repeat || event.isComposing || !event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || event.code !== 'KeyQ') return;
       if (el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
       event.preventDefault();
       enqueue();
     });
+    const hdrCommand: Command = { id: 'w-hdr', title: '切换 SDR 转 HDR 增强', cat: '操作', icon: ICONS.sun, keys: ['hdr', '画质', 'sdr'], shortcut: formatShortcut(settings.shortcuts.hdrToggle), run: () => this.hdr?.toggle() };
+    const listenCommand: Command = { id: 'w-listen-add', title: '加入聆听列表', cat: '操作', icon: ICONS.later, shortcut: formatShortcut(settings.shortcuts.listenAdd), run: enqueue };
+    if (hasPlayer) this.shortcutCommands.push([hdrCommand, 'hdrToggle']);
+    if (isWatch) this.shortcutCommands.push([listenCommand, 'listenAdd']);
     const playerCmds: Command[] = hasPlayer ? [
       { id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: () => scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' }) },
       { id: 'w-web', title: '网页全屏', cat: '操作', icon: ICONS.image, keys: ['全屏'], run: () => clickSel('.bpx-player-ctrl-web') },
       { id: 'w-wide', title: '宽屏模式', cat: '操作', icon: ICONS.image, keys: ['宽屏'], run: () => clickSel('.bpx-player-ctrl-wide') },
-      { id: 'w-hdr', title: '切换 SDR 转 HDR 增强', cat: '操作', icon: ICONS.sun, keys: ['hdr', '画质', 'sdr'], shortcut: 'Alt+H', run: () => this.hdr?.toggle() },
+      hdrCommand,
     ] : [{ id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: () => scrollTo({ top: 0, behavior: 'smooth' }) }];
     const watchCmds: Command[] = isWatch ? [
       ...playerCmds,
       { id: 'w-comments', title: '看评论', cat: '跳转', icon: ICONS.message, keys: ['评论'], run: () => { if (!this.hd?.showComments()) scrollWindowToElement(document.querySelector('#commentapp, bili-comments, .comment-container'), { offset: 80, smooth: true }); } },
-      { id: 'w-listen-add', title: '加入聆听列表', cat: '操作', icon: ICONS.later, shortcut: 'Alt+Q', run: enqueue },
+      listenCommand,
       { id: 'w-music', title: '听歌模式', cat: '操作', icon: LISTEN_ICON, keys: ['音乐', '歌词'], run: () => { void this.openMusic(); } },
       { id: 'w-later', title: '把这个视频加入稍后再看', cat: '操作', icon: ICONS.later, keys: ['稍后'], run: async () => { const bv = location.href.match(/BV\w+/)?.[0]; if (!bv) return; const r = await addWatchLater(bv); toast(this.app, r.msg, r.ok ? { label: '查看', run: () => later.open() } : undefined); } },
       { id: 'w-copy', title: '复制视频链接', cat: '操作', icon: ICONS.link, keys: ['分享'], run: () => navigator.clipboard.writeText(location.href.split('?')[0]).then(() => toast(this.app, '链接已复制')) },
@@ -170,7 +179,7 @@ export class WatchSkin {
       filter: this.filter,
       tabs: [
         ...SITE_LINKS,
-        ...(isWatch ? [{ title: '加入列表', icon: ICONS.later, run: enqueue }, { title: '听歌', icon: LISTEN_ICON, run: () => { void this.openMusic(); } }] : []),
+        ...(isWatch ? [{ title: '加入列表', icon: ICONS.later, run: enqueue }, { title: LISTEN_ENTRY, icon: LISTEN_ICON, run: () => { void this.openMusic(); } }] : []),
         'separator',
         { title: '收藏', icon: ICONS.fav, run: () => this.fav.open() },
         { title: '稍后', icon: ICONS.later, run: () => later.open() },
@@ -282,6 +291,10 @@ export class WatchSkin {
       if (prev.videoGlow !== s.videoGlow) this.syncGlow?.();
       this.hdr?.update(s);
       this.hd?.update(s);
+      for (const [command, action] of this.shortcutCommands) command.shortcut = formatShortcut(s.shortcuts[action]);
+      this.videoSpeed?.setShortcuts(s.shortcuts);
+      if (prev.rememberSpeed !== s.rememberSpeed) this.videoSpeed?.setRemember(s.rememberSpeed);
+      if (prev.speedKeys !== s.speedKeys) this.videoSpeed?.setEnabled(s.speedKeys);
       if (this.kind === 'watch' && (s.videoProgress !== prev.videoProgress || s.videoProgressMode !== prev.videoProgressMode ||
           s.reduceMotion !== prev.reduceMotion || s.uiEffects !== prev.uiEffects)) void this.syncVideoProgress();
     }
@@ -729,7 +742,7 @@ export class WatchSkin {
       tipEl.classList.add('on');
       clearTimeout(tipT); tipT = window.setTimeout(() => tipEl?.classList.remove('on'), 900);
     };
-    // v0.49 无极倍速（B 站评论建议）：X 减 0.1×、C 加 0.1×（0.1–16×），Z 在当前倍速和 1× 之间来回切
+    // v0.49 无极倍速：X 减 0.1×、C 加 0.1×（0.1–16×），Z 在当前倍速和 1× 之间来回切
     let lastRate = 1;
     const videoKey = () => location.pathname + '?p=' + (new URLSearchParams(location.search).get('p') || '1');
     let shortcut: { video: HTMLVideoElement; key: string; nativeDefault: number; rate: number } | undefined;
@@ -755,9 +768,11 @@ export class WatchSkin {
       }
     };
     document.addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || !this.settings.speedKeys || e.ctrlKey || e.metaKey || e.altKey || e.repeat && e.key.toLowerCase() === 'z') return;
-      const k = e.key.toLowerCase();
-      if (k !== 'x' && k !== 'c' && k !== 'z') return;
+      if (isShortcutRecording() || e.defaultPrevented || !this.settings.speedKeys) return;
+      const action = matchesShortcut(e, this.settings.shortcuts.speedDown) ? 'down'
+        : matchesShortcut(e, this.settings.shortcuts.speedUp) ? 'up'
+          : matchesShortcut(e, this.settings.shortcuts.speedToggle) ? 'toggle' : null;
+      if (!action || (action === 'toggle' && e.repeat)) return;
       const t = e.composedPath()[0] as HTMLElement | undefined;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
       const v = playerVideo(true);
@@ -767,16 +782,22 @@ export class WatchSkin {
       e.preventDefault(); e.stopPropagation();
       const cur = Math.round(v.playbackRate * 10) / 10;
       let n: number;
-      if (k === 'z') { if (cur === 1) n = lastRate === 1 ? 1 : lastRate; else { lastRate = cur; n = 1; } }
-      else n = Math.min(16, Math.max(0.1, Math.round((cur + (k === 'c' ? 0.1 : -0.1)) * 10) / 10));
-      if (k !== 'z' && n !== 1) lastRate = n;
+      if (action === 'toggle') { if (cur === 1) n = lastRate === 1 ? 1 : lastRate; else { lastRate = cur; n = 1; } }
+      else n = Math.min(16, Math.max(0.1, Math.round((cur + (action === 'up' ? 0.1 : -0.1)) * 10) / 10));
+      if (action !== 'toggle' && n !== 1) lastRate = n;
       shortcut = { video: v, key: videoKey(), nativeDefault: shortcut?.nativeDefault ?? v.defaultPlaybackRate, rate: n };
       v.defaultPlaybackRate = n;
       v.playbackRate = n;
       v.addEventListener('ratechange', checkShortcut);
       v.addEventListener('loadstart', checkShortcut);
+      this.videoSpeed?.syncRate();
+      this.videoSpeed?.rememberRate(n);
       volTip(`${n.toFixed(1)}×`);
     }, { capture: true, signal });
+    if (this.kind === 'watch') {
+      this.videoSpeed = new VideoSpeedController(volTip, this.settings.rememberSpeed, this.settings.shortcuts);
+      this.videoSpeed.setEnabled(this.settings.speedKeys);
+    }
     if (this.kind === 'watch' || this.kind === 'festival') syncVideo = this.watchVideo(volTip);
     this.screenSync = () => sync(true);
     addEventListener('resize', () => { if (de.classList.contains('margin-webscroll')) webScroll(true); }, { signal });
@@ -861,7 +882,7 @@ export class WatchSkin {
       cancelAnimationFrame(clickFrame);
       clearTimeout(tipT);
       tipEl?.remove();
-      releaseShortcut();
+      this.videoSpeed?.setEnabled(false);
       webScroll(false);
       wide(false);
       de.classList.remove('margin-webscreen');

@@ -7,6 +7,8 @@ import type { BgMode, ClassicSource, HomeBit, HomeSection, Settings, ShaderId, T
 import { BG_IMAGE_KEY, clampPaletteSpeed, cleanFont, DEFAULTS, HOME_SECTION_NAMES, REDESIGN_PAGES, REDESIGN_LABELS, normalizeHomeOrder, replaceSettings, resetSettings, sanitizeSettings, saveSettings, setSettingsMembership } from '../../shared/settings';
 import { BG_WALLPAPER_SUMMARY_KEY, clampWallpaperBlur, clampWallpaperRate, WALLPAPER_RATES, type WallpaperFit, type WallpaperRotate, type WallpaperSummary } from '../../shared/wallpaper';
 import { sanitizeActivity } from '../../shared/activity';
+import { MAX_PINNED_ZONES, ZONES } from '../../shared/zones';
+import { formatShortcut } from '../../shared/shortcuts';
 import { exportActivity, importActivity } from '../footprint/store';
 import { compressImage } from '../bg/background';
 import { SHADER_IDS, SHADER_NAMES } from '../bg/shaders';
@@ -16,13 +18,15 @@ import { clampBatchSize } from '../../shared/batch';
 import { fmtCount, h, icon, ICONS } from '../dom';
 import { createSettingsPage, setSettingsDrawerOpen, type SettingsPage } from './settings-page';
 import { preferenceName, preferenceValue, resetPreferences, type Preference } from './settings-preferences';
-import { COURSE_ENTRY, SEARCH_COMMAND_ENTRY, SITE_LINKS } from './header';
+import { COURSE_ENTRY, LISTEN_ENTRY, SEARCH_COMMAND_ENTRY, SITE_LINKS } from './header';
+import { MUSIC_ICONS } from './music-icons';
 import { appPoll, appQr, appRemember, appRevoke, appState } from '../api/appfeed';
 import { clearLoc, loadLoc, savedLoc, setLoc as setLocWithName } from '../api/weather';
 import { releaseHistory } from './release-history';
 import { createCityPicker } from './city-picker';
 import { forgetSearch } from '../api/search-history';
 import { RELEASE_LATEST, RELEASE_MIRROR, newerRelease, releaseCheckMessage, requestReleaseCheck } from '../../shared/releases';
+import { createShortcutSettings } from './shortcut-settings';
 
 export interface SettingsPanel { sheet: SettingsPage; sync(s: Settings): void }
 
@@ -186,12 +190,25 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   fontReset.addEventListener('click', () => { fontIn.value = ''; saveFont(); });
   const fontBox = h('div', { class: 'city-box' }, h('div', { class: 'city-row' }, fontIn, fontReset));
   // 顶栏入口（v0.47.1）：每行一个开关；B 站入口可以上下调顺序
-  const OWN: [string, string][] = [['收藏', ICONS.fav], ['稍后', ICONS.later], [COURSE_ENTRY.title, COURSE_ENTRY.icon], ['足迹', ICONS.heat], ['原版', ICONS.exit], ['投稿', ICONS.upload]];
+  const OWN: [string, string][] = [['收藏', ICONS.fav], ['稍后', ICONS.later], [LISTEN_ENTRY, MUSIC_ICONS.headphones], [COURSE_ENTRY.title, COURSE_ENTRY.icon], ['足迹', ICONS.heat], ['原版', ICONS.exit], ['投稿', ICONS.upload]];
   const headList = h('div', { class: 'hl', role: 'list', 'aria-label': '顶栏入口' });
   const movable = [...SITE_LINKS.map((l) => [l.title,l.icon]),...OWN.filter(([title]) => title !== '投稿')];
   const siteOrder = (st: Settings) => [...st.headOrder.filter((t) => movable.some(([label]) => label === t)),...movable.map(([label]) => label).filter((t) => !st.headOrder.includes(t))];
+  let zoneOrder = s0.pinnedZones;
+  const zonePills = pillToggles<string>(ZONES.map(([name]) => [name, name]), zoneOrder, (_, name, enabled) => {
+    if (enabled && zoneOrder.length >= MAX_PINNED_ZONES) {
+      zonePills.set(zoneOrder);
+      say(`最多固定 ${MAX_PINNED_ZONES} 个分区，请先取消一个`);
+      return;
+    }
+    zoneOrder = enabled ? [...zoneOrder, name] : zoneOrder.filter(t => t !== name);
+    void save({ pinnedZones: zoneOrder }).then(paintHead);
+  });
+  zonePills.setAttribute('aria-label', '固定常用分区');
   let paintedHead = '';
   const paintHead = (st = get()) => {
+    zoneOrder = st.pinnedZones;
+    zonePills.set(zoneOrder);
     const key = JSON.stringify([st.headOrder, st.headHide, st.courseEnabled]);
     if (key === paintedHead) return;
     paintedHead = key;
@@ -220,7 +237,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     if (focusLabel) [...headList.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.getAttribute('aria-label') === focusLabel && !b.disabled)?.focus({ preventScroll:true });
   };
   paintHead();
-  const headReset = h('button', { type: 'button', class: 'ghost small', onclick: () => save({ headHide: [], headOrder: [], courseEnabled: DEFAULTS.courseEnabled }).then(paintHead) }, h('span', {}, '恢复默认'));
+  const headReset = h('button', { type: 'button', class: 'ghost small', onclick: () => save({ headHide: [], headOrder: [], pinnedZones: [], courseEnabled: DEFAULTS.courseEnabled }).then(paintHead) }, h('span', {}, '恢复默认'));
   const zoomS = segmented<string>([['100', '100%'], ['110', '110%'], ['120', '120%']], String(s0.zoom), (v) => save({ zoom: Number(v) as 100 | 110 | 120 }));
   const radS = segmented<string>([['0', '直角'], ['50', '小'], ['100', '默认'], ['150', '大']], String(s0.radius), (v) => save({ radius: Number(v) as 0 | 50 | 100 | 150 }));
   const opacityS = stepSlider([-1, ...Array.from({length: 101}, (_, i) => i)], s0.commentOpacity,
@@ -232,7 +249,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const feedLayout = segmented<Settings['feedLayout']>([['classic', '经典'], ['sidebar', '左侧关注']], s0.feedLayout, v => save({ feedLayout: v }));
   const dfsS = segmented<string>([['14', '14'], ['16', '16'], ['18', '18'], ['20', '20']], String(s0.dynamicSize), (v) => save({ dynamicSize: Number(v) as 14 | 16 | 18 | 20 }));
   const feedAutoT = toggle(s0.feedAutoRefresh, '动态自动刷新', (v) => save({ feedAutoRefresh: v }));
-  const cmdKT = toggle(s0.cmdK, 'Ctrl+K 打开命令面板', (v) => save({ cmdK: v }));
+  const cmdKT = toggle(s0.cmdK, `${formatShortcut(s0.shortcuts.commandPalette)} 打开命令面板`, (v) => save({ cmdK: v }));
   const searchCmdBtnT = toggle(!s0.headHide.includes(SEARCH_COMMAND_ENTRY), '显示搜索页命令按钮', (v) =>
     setSettingsMembership({ key: 'headHide', item: SEARCH_COMMAND_ENTRY, included: !v }).then(paintHead));
   // 视频 CDN 节点（v0.47.2）：列表 + 延迟测速；确认设置后新请求生效
@@ -300,7 +317,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const watchHdLayoutT = toggle(s0.watchHdLayout, 'HD 分栏布局', (v) => save({ watchHdLayout: v }));
   const watchHdWidthS = segmented<string>([['360', '360px'], ['400', '400px'], ['440', '440px']], String(s0.watchHdWidth), (v) => save({ watchHdWidth: Number(v) as Settings['watchHdWidth'] }));
   const watchHdTabS = segmented<Settings['watchHdTab']>([['comments', '评论'], ['recommend', '相关推荐']], s0.watchHdTab, (v) => save({ watchHdTab: v }));
-  const spdK = toggle(s0.speedKeys, '倍速快捷键', (v) => save({ speedKeys: v }));
+  const spdK = toggle(s0.speedKeys, '播放器倍速菜单', (v) => save({ speedKeys: v }));
+  const rememberSpeedT = toggle(s0.rememberSpeed, '记住上次倍速', (v) => save({ rememberSpeed: v }));
   const treeT = toggle(s0.replyTree, '楼中楼对话树', (v) => save({ replyTree: v }));
   const msgT = toggle(s0.msgRemind, '消息提醒', (v) => save({ msgRemind: v }));
   const tabRefreshT = toggle(s0.tabRefresh, '点击分类标签刷新列表', (v) => save({ tabRefresh: v }));
@@ -565,6 +583,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   /* ---------- 实验功能：App 推荐流（v0.48） ---------- */
   const appT = toggle(s0.appFeed, 'App 推荐流', (v) => save({ appFeed: v }));
   const rankT = toggle(s0.rerank, 'X 式重排', (v) => save({ rerank: v }));
+  const groupT = toggle(s0.feedGroupFilter, '动态页分组筛选', (v) => save({ feedGroupFilter: v }));
   const appStat = h('small', { class: 'af-stat' }, '…');
   const appQrBox = h('div', { class: 'af-qr', hidden: true });
   const appQrNote = h('small', { class: 'af-note' });
@@ -718,6 +737,29 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   /** 更新提醒的检查周期（小时）：0 = 不检查，默认关闭 */
   const intervalOptions: [string, string][] = [['0', '关闭'], ['1', '1 小时'], ['6', '6 小时'], ['12', '12 小时'], ['24', '每天'], ['72', '3 天'], ['168', '每周']];
   const updateInterval = segmented<string>(intervalOptions, String(s0.updateInterval), (v) => save({ updateInterval: Number(v) }));
+  const shortcutSettings = createShortcutSettings(get, save, say);
+  const initialCommandKey = formatShortcut(s0.shortcuts.commandPalette);
+  const cmdKRow = row(`${initialCommandKey} 打开命令面板`, '关闭后仍可按 / 打开', cmdKT);
+  const searchCmdRow = row('搜索页「命令」按钮', `在搜索页顶栏显示「命令 ${initialCommandKey}」按钮；隐藏后仍可用快捷键打开，也可右键该按钮快速隐藏`, searchCmdBtnT);
+  const hdrRow = row('SDR 转 HDR 增强', `通过 WebGPU Extended HDR 将 SDR 视频高光拓展至 HDR 屏幕（默认关闭，可在播放器栏按钮或按 ${formatShortcut(s0.shortcuts.hdrToggle)} 一键切换）`, hdrEnhanceT);
+  const speedRow = row('播放器倍速菜单', `用自定义倍速菜单替换 B 站原生倍速按钮，并启用 ${formatShortcut(s0.shortcuts.speedDown)} 减速、${formatShortcut(s0.shortcuts.speedUp)} 加速、${formatShortcut(s0.shortcuts.speedToggle)} 在 1× 与上次倍速间切换`, spdK);
+  const setRowCopy = (target: HTMLElement, label: string | null, hint: string): void => {
+    const labelEl = target.querySelector<HTMLElement>('.row-label > span');
+    const hintEl = target.querySelector<HTMLElement>('.row-label > small');
+    if (label !== null && labelEl) labelEl.textContent = label;
+    if (hintEl) hintEl.textContent = hint;
+  };
+  const paintShortcutHints = (s: Settings): void => {
+    const commandKey = formatShortcut(s.shortcuts.commandPalette);
+    const commandLabel = `${commandKey} 打开命令面板`;
+    cmdKT.setAttribute('aria-label', commandLabel);
+    setRowCopy(cmdKRow, commandLabel, '关闭后仍可按 / 打开');
+    setRowCopy(searchCmdRow, null, `在搜索页顶栏显示「命令 ${commandKey}」按钮；隐藏后仍可用快捷键打开，也可右键该按钮快速隐藏`);
+    setRowCopy(hdrRow, null, `通过 WebGPU Extended HDR 将 SDR 视频高光拓展至 HDR 屏幕（默认关闭，可在播放器栏按钮或按 ${formatShortcut(s.shortcuts.hdrToggle)} 一键切换）`);
+    setRowCopy(speedRow, null, `用自定义倍速菜单替换 B 站原生倍速按钮，并启用 ${formatShortcut(s.shortcuts.speedDown)} 减速、${formatShortcut(s.shortcuts.speedUp)} 加速、${formatShortcut(s.shortcuts.speedToggle)} 在 1× 与上次倍速间切换`);
+    shortcutSettings.sync(s);
+  };
+  paintShortcutHints(s0);
   sheet.section('overview', '总览', '常用的开关都在这里；可按类别切换查看全部设置。',
     row('启用 MARGIN', '关闭后本页立即恢复 B 站原版；也可以在扩展弹窗里重新打开', enabledT),
     row('其他页面重设计', '首页以外的总开关。搜索、空间、消息、历史、专栏等页面由此控制', watch),
@@ -805,14 +847,19 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     block('搜索栏样式', '旧版保留原顶栏搜索框，新版原位展开搜索面板并轮播热搜', searchStyle),
     palSpeedRow,
     row('隐藏热搜', '关闭搜索框热搜轮播、搜索面板热搜词与动态页右侧热搜榜', hideHotT),
-    row('Ctrl+K 打开命令面板', '关闭后仍可按 / 打开', cmdKT),
-    row('搜索页「命令」按钮', '在搜索页顶栏显示「命令 Ctrl K」按钮；隐藏后仍可用快捷键打开，也可右键该按钮快速隐藏', searchCmdBtnT),
+    cmdKRow,
+    searchCmdRow,
     row('悬停指示', '指示条跟随鼠标移到的顶栏图标；关闭后跟随点击', hoverT),
     row('顶栏显示文字', '在快捷入口图标旁显示名称，默认关闭', labelsT),
     row('顶栏固定在页面顶部', '开启后顶栏停留在页面最上方随页面滚走，不再跟随滚动悬浮遮挡内容', headerStaticT),
+    drawer('常用分区', s => s.pinnedZones.join(' · ') || '未固定',
+      h('p', { class: 'sd-note' }, '按选择顺序固定在首页图标旁，最多 3 个。再次点击取消固定，窄屏时从分区菜单进入。'),
+      zonePills),
     drawer('顶栏入口', s => { const n = s.headHide.length + Number(!s.courseEnabled); return n ? `已隐藏 ${n} 个` : '全部显示'; },
-      h('p', { class: 'sd-note' }, '「课程」默认关闭，开启后显示顶栏书本入口，并应用课程列表与播放页样式。「足迹」位于首页顶栏。「原版」位于播放、搜索及其他换肤页顶栏。可用箭头调整入口顺序'),
+      h('p', { class: 'sd-note' }, '「课程」默认关闭，开启后显示顶栏书本入口，并应用课程列表与播放页样式。「听歌」仅显示在播放页顶栏，关闭后仍可通过命令面板使用聆听模式。「足迹」位于首页顶栏。「原版」位于播放、搜索及其他换肤页顶栏。可用箭头调整入口顺序'),
       headList, h('div', { class: 'hl-foot' }, headReset)));
+
+  sheet.section('shortcuts', '快捷键', '快捷键总览：点击键位后按下新的组合键，Esc 取消，Backspace 恢复默认；修改后设置提示与播放器内提示会同步更新。', shortcutSettings.el);
 
   sheet.section('playback', '播放页', '播放器、评论和弹幕。',
     playbackNote,
@@ -826,7 +873,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('隐藏片尾推荐', '隐藏播放结束时的推荐卡片，保留原有连播设置', endRecsT),
     row('播放器圆角', '关闭后保留完整矩形画面，其他卡片圆角不变', cornersT),
     row('RTX 视频增强兼容', '关闭播放器圆角裁剪与视频区遮罩，保证直通硬件叠加层以稳定触发 NVIDIA RTX 超分 / RTX HDR', rtxCompatT),
-    row('SDR 转 HDR 增强', '通过 WebGPU Extended HDR 将 SDR 视频高光拓展至 HDR 屏幕（默认关闭，可在播放器栏按钮或按 Alt+H 一键切换）', hdrEnhanceT),
+    hdrRow,
     row('HDR 增强强度', '调整 SDR 转 HDR 的高光拓展幅度', hdrStrengthS),
     row('评论背景不透明度', '只调整播放页评论底色。0% 全透明，滑到最左端跟随主题', opacityS),
     row('评论字号', '视频、动态评论与输入文字大小（px）', cfsS),
@@ -834,7 +881,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('连播方式扩展', '开启后可分别控制合集、分P、番剧与推荐的连播，需把官方「播放方式」设为自动切集', autoExtT),
     row('自动网页全屏', '有播放器的页面打开后自动铺满浏览器窗口，按 Esc 退出', autoW),
     row('网页全屏时可滚动', '网页全屏下往下滚就能看评论，播放器跟着滚走', webS),
-    row('倍速快捷键', 'X 减速、C 加速（每次 0.1×），Z 在当前倍速和 1× 之间切换', spdK),
+    speedRow,
+    row('记住上次倍速', '默认关闭。开启后在本机记住最近一次通过倍速菜单或快捷键设置的倍速，刷新或切换视频时自动沿用；关闭不影响当前播放', rememberSpeedT),
     row('楼中楼对话树', '展开的楼中楼按「谁回复谁」缩进排列，用细线连起来，最多缩进三层', treeT),
     row('弹幕空降', h('span', {}, '默认关闭；点击带下划线的弹幕时间跳转，可撤销。只在本机解析。'), airT),
     row('弹幕跳转建议', '默认关闭；普通 BV 视频中至少 3 个不同发送者给出相同空降时间时提示，点击跳转，可撤销。仅从 B 站读取当前分 P 的弹幕。', jumpT),
@@ -869,13 +917,15 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       h('p', { class: 'sd-note' }, '用 B 站 App 扫码授权，可随时取消。默认重启浏览器后需重新扫码。'),
       row('记住授权', '默认关闭。开启后在本机保留最多 30 天，以 B 站有效期为上限；关闭后仅保留当前会话。', rememberT),
       h('div', { class: 'af-row' }, appStat, h('div', { class: 'data-acts' }, appBtn, appOff)), appQrBox, appQrNote),
-    row('X 式重排', '按你的观看历史重新排：常看完的 UP 往前，秒退和「不感兴趣」的往后，混入关注的人 48 小时内的新稿，看过的不再出现。只在本机计算，可和 App 推荐流一起用', rankT));
+    row('X 式重排', '按你的观看历史重新排：常看完的 UP 往前，秒退和「不感兴趣」的往后，混入关注的人 48 小时内的新稿，看过的不再出现。只在本机计算，可和 App 推荐流一起用', rankT),
+    row('动态页分组筛选', '按特别关注、默认分组或自建分组筛选动态。转发按转发者归类，连续三页未命中时可手动继续。', groupT));
 
   const deps: [HTMLElement, ...(() => boolean)[]][] = [
     [batchAutoSizeT, on(batchNavT)], [batchSizeIn, on(batchNavT), off(batchAutoSizeT)],
     [batchPrefetchT, on(batchNavT)], [batchRefreshT, on(batchNavT)],
     [watchHeaderHideT, off(headerStaticT)],
     [videoProgressModeS, on(videoProgressT)],
+    [rememberSpeedT, on(spdK)],
     [watchHdWidthS, on(watchHdLayoutT)],
     [watchHdTabS, on(watchHdLayoutT)],
     [updateInterval, on(externalT)],   // 更新提醒查 GitHub（background/update-reminder）
@@ -917,14 +967,15 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [batchPrefetchT, 'batchPrefetch'], [batchRefreshT, 'batchRefresh'], [tabRefreshT, 'tabRefresh'],
     [searchStyle, 'searchStyle'], [palSpeedIn, 'paletteSpeed'], [hideHotT, 'hideHotSearch'], [cmdKT, 'cmdK'],
     [searchCmdBtnT, { headHide: [SEARCH_COMMAND_ENTRY] }],
+    [zonePills, 'pinnedZones'],
     [hoverT, 'headHover'], [labelsT, 'headLabels'], [headerStaticT, 'headerStatic'], [headList, 'headHide', 'headOrder', 'courseEnabled'],
     [videoProgressT, 'videoProgress'], [videoProgressModeS, 'videoProgressMode'],
     [watchHeaderHideT, 'watchHeaderHide'], [watchHdLayoutT, 'watchHdLayout'], [watchHdWidthS, 'watchHdWidth'], [watchHdTabS, 'watchHdTab'], [glowT, 'videoGlow'], [endRecsT, 'hideEndRecs'], [cornersT, 'playerCorners'], [rtxCompatT, 'rtxCompat'], [hdrEnhanceT, 'hdrEnhance'],
     [hdrStrengthS, 'hdrStrength'], [cfsS, 'commentSize'], [opacityS, 'commentOpacity'], [wideT, 'wide'], [autoExtT, 'autoplayExt'], [autoW, 'autoWeb'],
-    [webS, 'webScroll'], [spdK, 'speedKeys'], [treeT, 'replyTree'], [airT, 'danmakuAirborne'], [jumpT, 'danmakuJump'], [cdnList, 'cdn'],
+    [webS, 'webScroll'], [spdK, 'speedKeys'], [rememberSpeedT, 'rememberSpeed'], [treeT, 'replyTree'], [airT, 'danmakuAirborne'], [jumpT, 'danmakuJump'], [cdnList, 'cdn'],
     [kw, { filters: 'keywords' }], [ups, { filters: 'ups' }], [views, { filters: 'minViews' }], [dur, { filters: 'minDuration' }],
     [adsT, 'hideAds'], [sponsorT, 'sponsorSkip'], [externalT, 'privacyExternal'], [updateInterval, 'updateInterval'],
-    [historyT, 'searchHistory'], [appT, 'appFeed'], [rankT, 'rerank'],
+    [historyT, 'searchHistory'], [appT, 'appFeed'], [rankT, 'rerank'], [groupT, 'feedGroupFilter'],
   ];
   const reset = async (keys: Preference[], button: HTMLButtonElement, section = false) => {
     try {
@@ -982,6 +1033,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       hideHotT.setAttribute('aria-checked', String(s.hideHotSearch));
       appT.setAttribute('aria-checked', String(s.appFeed));
       rankT.setAttribute('aria-checked', String(s.rerank));
+      groupT.setAttribute('aria-checked', String(s.feedGroupFilter));
       sponsorT.setAttribute('aria-checked', String(s.sponsorSkip));
       jumpT.setAttribute('aria-checked', String(s.danmakuJump));
       airT.setAttribute('aria-checked', String(s.danmakuAirborne));
@@ -1021,6 +1073,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       watchHdWidthS.set(String(s.watchHdWidth));
       watchHdTabS.set(s.watchHdTab);
       spdK.setAttribute('aria-checked', String(s.speedKeys));
+      rememberSpeedT.setAttribute('aria-checked', String(s.rememberSpeed));
       treeT.setAttribute('aria-checked', String(s.replyTree));
       msgT.setAttribute('aria-checked', String(s.msgRemind));
       adsT.setAttribute('aria-checked', String(s.hideAds));
@@ -1046,6 +1099,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       feedAutoT.setAttribute('aria-checked', String(s.feedAutoRefresh));
       cmdKT.setAttribute('aria-checked', String(s.cmdK));
       searchCmdBtnT.setAttribute('aria-checked', String(!s.headHide.includes(SEARCH_COMMAND_ENTRY)));
+      paintShortcutHints(s);
       paintCdn(s);
       paintHead(s);
       if (!fontIn.matches(':focus')) fontIn.value = s.bodyFont;

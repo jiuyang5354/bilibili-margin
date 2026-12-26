@@ -3,6 +3,8 @@
  */
 import { BATCH_DEFAULT, clampBatchSize } from './batch';
 import { isGlassPreset, type GlassPreset } from './glass';
+import { MAX_PINNED_ZONES, ZONES } from './zones';
+import { DEFAULT_SHORTCUTS, normalizeShortcuts, type ShortcutMap } from './shortcuts';
 import { clampWallpaperBlur, clampWallpaperRate, isWallpaperFit, isWallpaperRotate, type WallpaperFit, type WallpaperRotate } from './wallpaper';
 
 export type Theme = 'auto' | 'light' | 'dark';
@@ -117,8 +119,12 @@ export interface Settings {
   /** HD 分栏右侧默认显示：评论 / 相关推荐 */
   watchHdTab: 'comments' | 'recommend';
   headerStatic: boolean;
-  /** v0.49：播放页 X / C 减速加速 0.1×、Z 在当前倍速与 1× 之间切换（B 站评论建议） */
+  /** 播放器倍速菜单：替换原生倍速控件，并启用 X / C / Z 快捷键（默认开启） */
   speedKeys: boolean;
+  /** 在本机记住最近一次通过倍速菜单或快捷键设置的倍速（默认关闭） */
+  rememberSpeed: boolean;
+  /** 可自定义的全局 / 播放页快捷键 */
+  shortcuts: ShortcutMap;
   /** v0.49：楼中楼按回复关系缩进成对话树（参考 BewlyCat，B 站评论建议） */
   replyTree: boolean;
   /** 首页每行几个视频：0 = 按窗口宽度自动，4 / 5 = 固定 */
@@ -149,6 +155,7 @@ export interface Settings {
   /** 顶栏入口（v0.47.1，评论区：想隐藏分区、大会员这些、调顺序）：隐藏的入口名；B 站入口的顺序 */
   headHide: string[];
   headOrder: string[];
+  pinnedZones: string[];
   headLabels: boolean;
   courseEnabled: boolean;
   feedLayout: 'classic' | 'sidebar';
@@ -168,6 +175,8 @@ export interface Settings {
   idDrag: boolean;
   /** 动态页左侧关注列表，顶部头像条独立保留 */
   feedFollowList: boolean;
+  /** 动态页按关注分组筛选（实验，默认关闭）：特别关注/默认/自建分组各一档，按转发者（动态作者）归类 */
+  feedGroupFilter: boolean;
   /** 低配设备减少动画（v0.47）：暂停背景/天气/悬停动画并压缩过渡 */
   reduceMotion: boolean;
   /** 控件动画；独立于背景和天气的动态效果 */
@@ -260,6 +269,8 @@ export const DEFAULTS: Settings = {
   watchHdTab: 'comments',
   headerStatic: false,
   speedKeys: true,
+  rememberSpeed: false,
+  shortcuts: { ...DEFAULT_SHORTCUTS },
   replyTree: true,
   cols: 0,
   homeDefaultTab: 'rcmd',
@@ -278,6 +289,7 @@ export const DEFAULTS: Settings = {
   monoNum: true,
   headHide: [],
   headOrder: [],
+  pinnedZones: [],
   courseEnabled: false,
   headLabels: false,
   feedLayout: 'classic',
@@ -289,6 +301,7 @@ export const DEFAULTS: Settings = {
   bodyFont: '',
   idDrag: false,
   feedFollowList: true,
+  feedGroupFilter: false,
   reduceMotion: false,
   uiEffects: true,
   paletteSpeed: 100,
@@ -343,6 +356,10 @@ function strList(v: unknown): string[] {
   return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.length <= 16))].slice(0, 20) : [];
 }
 
+function pinnedZones(value: unknown): string[] {
+  return strList(value).filter(title => ZONES.some(([name]) => name === title)).slice(0, MAX_PINNED_ZONES);
+}
+
 /** 设置在 chrome.storage.local 里的键；其他模块一律 import，不要手写字面量 */
 export const SETTINGS_KEY = 'margin:settings';
 export const BG_IMAGE_KEY = 'margin:bg-image';
@@ -365,6 +382,8 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     },
     homeHide: Array.isArray(r.homeHide) ? HOME_BITS.filter((b) => r.homeHide!.includes(b)) : [],
     titleFont: r.titleFont === 'sans' ? 'sans' : 'serif',
+    rememberSpeed: r.rememberSpeed === true,
+    shortcuts: normalizeShortcuts(r.shortcuts),
     theme: r.theme === 'light' || r.theme === 'dark' ? r.theme : 'auto',
     accent: r.accent === 'blue' || r.accent === 'pink' || r.accent === 'wallpaper' ? r.accent : 'classic',
     glass: r.glass === 'liquid' || r.glass === 'flat' ? r.glass : 'soft',
@@ -373,6 +392,7 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     monoNum: r.monoNum !== false,
     headHide: strList(r.headHide),
     headOrder: strList(r.headOrder),
+    pinnedZones: pinnedZones(r.pinnedZones),
     headLabels: r.headLabels === true,
     courseEnabled: r.courseEnabled === true,
     feedLayout: r.feedLayout === 'sidebar' ? 'sidebar' : 'classic',
@@ -395,6 +415,7 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     bodyFont: cleanFont(r.bodyFont),
     idDrag: r.idDrag === true,
     feedFollowList: r.feedFollowList !== false,
+    feedGroupFilter: r.feedGroupFilter === true,
     reduceMotion: r.reduceMotion === true,
     uiEffects: r.uiEffects !== false,
     paletteSpeed: clampPaletteSpeed(r.paletteSpeed),
@@ -524,7 +545,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (typeof r.uiEffects === 'boolean') out.uiEffects = r.uiEffects;
   if (typeof r.dynamicVideoOnly === 'boolean') out.dynamicVideoOnly = r.dynamicVideoOnly;
   if (r.favColumns === 2 || r.favColumns === 3 || r.favColumns === 4) out.favColumns = r.favColumns;
-  const bool = (k: 'enabled' | 'hoverPreview' | 'watch' | 'intro' | 'footprint' | 'weather' | 'favDirect' | 'autoWeb' | 'webScroll' | 'videoProgress' | 'watchHeaderHide' | 'watchHdLayout' | 'headerStatic' | 'speedKeys' | 'replyTree' | 'idDrag' | 'monoNum' | 'reduceMotion' | 'wide' | 'hideAds' | 'sponsorSkip' | 'danmakuJump' | 'danmakuAirborne' | 'msgRemind' | 'appFeed' | 'rerank' | 'headHover' | 'tabRefresh') => { if (typeof r[k] === 'boolean') out[k] = r[k] as boolean; };
+  const bool = (k: 'enabled' | 'hoverPreview' | 'watch' | 'intro' | 'footprint' | 'weather' | 'favDirect' | 'autoWeb' | 'webScroll' | 'videoProgress' | 'watchHeaderHide' | 'watchHdLayout' | 'headerStatic' | 'speedKeys' | 'rememberSpeed' | 'replyTree' | 'idDrag' | 'monoNum' | 'reduceMotion' | 'wide' | 'hideAds' | 'sponsorSkip' | 'danmakuJump' | 'danmakuAirborne' | 'msgRemind' | 'appFeed' | 'rerank' | 'headHover' | 'tabRefresh') => { if (typeof r[k] === 'boolean') out[k] = r[k] as boolean; };
   bool('sponsorSkip'); bool('danmakuJump');
   bool('danmakuAirborne');
   bool('headerStatic');
@@ -532,6 +553,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (r.watchHdWidth === 360 || r.watchHdWidth === 400 || r.watchHdWidth === 440) out.watchHdWidth = r.watchHdWidth;
   if (r.watchHdTab === 'comments' || r.watchHdTab === 'recommend') out.watchHdTab = r.watchHdTab;
   bool('enabled'); bool('hoverPreview'); bool('watch'); bool('intro'); bool('footprint'); bool('weather'); bool('favDirect'); bool('autoWeb'); bool('webScroll'); bool('watchHeaderHide'); bool('speedKeys'); bool('replyTree'); bool('idDrag'); bool('monoNum');
+  bool('rememberSpeed');
   bool('videoProgress');
   bool('reduceMotion'); bool('wide'); bool('hideAds'); bool('msgRemind'); bool('appFeed'); bool('rerank'); bool('headHover'); bool('tabRefresh');
   if (r.radius === 0 || r.radius === 50 || r.radius === 100 || r.radius === 150) out.radius = r.radius;
@@ -540,8 +562,10 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (typeof r.bodyFont === 'string') out.bodyFont = cleanFont(r.bodyFont);
   if (Array.isArray(r.headHide)) out.headHide = strList(r.headHide);
   if (Array.isArray(r.headOrder)) out.headOrder = strList(r.headOrder);
+  if (Array.isArray(r.pinnedZones)) out.pinnedZones = pinnedZones(r.pinnedZones);
   if (typeof r.headLabels === 'boolean') out.headLabels = r.headLabels;
   if (typeof r.courseEnabled === 'boolean') out.courseEnabled = r.courseEnabled;
+  out.shortcuts = normalizeShortcuts(r.shortcuts);
   if (r.videoProgressMode === 'floating' || r.videoProgressMode === 'docked') out.videoProgressMode = r.videoProgressMode;
   if (r.feedLayout === 'classic' || r.feedLayout === 'sidebar') out.feedLayout = r.feedLayout;
   if (r.dynamicSize === 14 || r.dynamicSize === 16 || r.dynamicSize === 18 || r.dynamicSize === 20) out.dynamicSize = r.dynamicSize;
@@ -564,6 +588,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (r.hdrStrength === 'soft' || r.hdrStrength === 'standard' || r.hdrStrength === 'vivid') out.hdrStrength = r.hdrStrength;
   if (typeof r.autoplayExt === 'boolean') out.autoplayExt = r.autoplayExt;
   if (typeof r.feedFollowList === 'boolean') out.feedFollowList = r.feedFollowList;
+  if (typeof r.feedGroupFilter === 'boolean') out.feedGroupFilter = r.feedGroupFilter;
   if (typeof r.paletteSpeed === 'number') out.paletteSpeed = clampPaletteSpeed(r.paletteSpeed);
   if (r.searchStyle === 'classic' || r.searchStyle === 'new') out.searchStyle = r.searchStyle;
   if (typeof r.hideHotSearch === 'boolean') out.hideHotSearch = r.hideHotSearch;

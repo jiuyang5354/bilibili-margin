@@ -284,6 +284,8 @@ jobs:
           SMOKE_OUT=smoke-artifacts/watch-startup node tests/watch-startup.mjs
           SMOKE_OUT=smoke-artifacts/festival node tests/festival.mjs
           SMOKE_OUT=smoke-artifacts/video-progress node tests/video-progress.mjs
+          SMOKE_OUT=smoke-artifacts/video-speed node tests/video-speed.mjs
+          SMOKE_OUT=smoke-artifacts/shortcuts node tests/shortcuts.mjs
           SMOKE_OUT=smoke-artifacts/watch-card-startup node tests/watch-card-startup.mjs
           SMOKE_OUT=smoke-artifacts/watch-playlist node tests/watch-playlist.mjs
           SMOKE_OUT=smoke-artifacts/watch-scroll-padding node tests/watch-scroll-padding.mjs

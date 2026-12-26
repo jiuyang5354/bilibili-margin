@@ -6,6 +6,7 @@
 import { decimalId, positiveId, type BiliId } from '../../shared/json';
 import { nav } from '../api/http';
 import { allFolders, canManageFolder, collectedFolders, createFolder, deleteFolder, favoriteError, folderPlayUrl, folderUrl, folderVideos, followedMedia, manageFolderVideos, renameFolder, seasonVideos, sortFolders, type Folder, type FollowMedia } from '../api/fav';
+import { favoriteDuration } from './favorite-duration';
 import { videoCard, skeleton, cardData } from './card';
 import { onPersonalDispose } from '../api/account';
 import { h, icon, ICONS, revealInContainer } from '../dom';
@@ -30,6 +31,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
   const grid = h('div', { class: 'grid fav-grid' });
   const status = h('div', { class: 'status' });
   const sentinel = h('div', { class: 'sentinel' });
+  let duration: ReturnType<typeof favoriteDuration> | undefined;
   const crumb = h('div', { class: 'crumb' });
   let current: Folder | null = null;
   let query = '';
@@ -297,6 +299,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
   async function init(refreshLogin = true) {
     if (lifetime.signal.aborted) return;
     const g = ++listGen;
+    duration = undefined;
     gen++; current = null; query = ''; searchScope = 'folder'; searchInput.value = ''; clearTimeout(searchTimer); more = false; busy = false; foldersBusy = false; folderPage = 1;
     paused = false; pageFailed = false; recovery.hidden = true;
     folderList = []; complete = false; sortDraft = null; dragged = null;
@@ -699,7 +702,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
   }
 
   function selectable() {
-    return grid.querySelectorAll<HTMLInputElement>('.card:not([data-margin-filtered]) .fav-batch-check input');
+    return grid.querySelectorAll<HTMLInputElement>('.card:not([data-margin-filtered],[data-duration-hidden]) .fav-batch-check input');
   }
 
   function syncBatch() {
@@ -709,7 +712,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     batchTarget.disabled = writing || batchTarget.options.length < 2;
     batchMove.disabled = batchCopy.disabled = writing || !selected.size || !batchTarget.value;
     batchExit.disabled = writing;
-    nextPage.hidden = !managing || !more || paused;
+    nextPage.hidden = (!managing && !duration?.active) || !more || paused;
     nextPage.disabled = busy || writing;
     for (const input of selectable()) input.disabled = writing;
   }
@@ -719,6 +722,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     selected.clear();
     batchArea.hidden = !value;
     grid.toggleAttribute('data-managing', value);
+    duration?.lock(value);
     searchInput.disabled = scopeBtn.disabled = value;
     crumb.querySelector('.fav-manage-toggle')?.setAttribute('aria-pressed', String(value));
     if (!value) {
@@ -901,6 +905,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
 
   function renderCrumb(f: Folder) {
     crumb.replaceChildren(h('span', {}, f.title), h('small', {}, `${f.count} 个视频`), searchBox);
+    if (duration) crumb.append(duration.el);
     if (!writable(f)) crumb.insertBefore(h('small', {}, f.kind ? '订阅内容 · 只读' : '只读'), searchBox);
     if (f.count && f.kind !== 'season') crumb.append(h('a', { class: 'btn small fav-play-all', href: folderPlayUrl(f), target: '_blank', rel: 'noopener' }, '播放全部'));
     if (writable(f)) {
@@ -917,6 +922,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     if (current && keyOf(current) === keyOf(f) && !query && grid.children.length) return;
     setManaging(false);
     current = f;
+    duration = group === 'created' ? favoriteDuration(grid, syncBatch) : undefined;
     query = '';
     searchInput.value = '';
     clearTimeout(searchTimer);
@@ -988,6 +994,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
           }, () => acquireWrite(true)));
         }
         card.toggleAttribute('data-margin-filtered', filter ? !filter.allows(targetOfVideo(v)) : false);
+        duration?.track(card, v.duration);
         grid.append(card);
       });
       more = r.more;
@@ -1002,7 +1009,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     }
   }
 
-  const paging = new IntersectionObserver((es) => { if (!managing && es.some((e) => e.isIntersecting)) void (isFollowGroup() ? loadFollow() : load()); }, { root: sheet.body, rootMargin: '600px 0px' });
+  const paging = new IntersectionObserver((es) => { if (!managing && !duration?.active && es.some((e) => e.isIntersecting)) void (isFollowGroup() ? loadFollow() : load()); }, { root: sheet.body, rootMargin: '600px 0px' });
   paging.observe(sentinel);
   const stopFilter = filter?.onChange(() => {
     const f = filter;

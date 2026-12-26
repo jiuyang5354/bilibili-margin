@@ -19,6 +19,34 @@ try {
   await ctx.addInitScript(() => sessionStorage.setItem('margin:intro-played', '1'));
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker'), page = ctx.pages()[0];
   page.on('pageerror', e => errors.push(e.message));
+  // #351: native header re-mounted outside its SSR wrapper, or a second navbar injected later.
+  for (const url of ['https://www.bilibili.com/video/BV1mdxN68E7F/', 'https://search.bilibili.com/all?keyword=test']) {
+    await ctx.route(url + '**', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+      <body style="height:2400px"><header id="bili-header-container">native</header>
+      <div class="search-header"><input></div><nav class="custom-navbar" role="navigation">local tabs</nav></body>` }));
+    await page.goto(url);
+    await page.locator('#margin-watch-top .top').waitFor();
+    assert.equal(await page.locator('#bili-header-container').isVisible(), false, url);
+    for (const y of [0, 800, 0]) {
+      await page.evaluate(y => {
+        scrollTo({ top: y, behavior: 'instant' });
+        document.querySelector('#bili-header-container')?.remove();
+        document.querySelector('#late-bars')?.remove();
+        document.body.insertAdjacentHTML('afterbegin', `<div id="late-bars">
+          <div class="bili-header bili-header--mini">mini</div>
+          <div class="bili-header__bar">menu</div>
+          <div class="custom-navbar" role="navigation"><div class="custom-navbar-items" role="list">extra</div></div></div>`);
+      }, y);
+      assert.equal(await page.locator('#late-bars > :visible').count(), 0, url + ' at ' + y);
+      assert(await page.locator('.search-header input').isVisible());
+      assert(await page.locator('nav.custom-navbar').isVisible());
+      assert(await page.locator('#margin-watch-top .top').isVisible());
+    }
+    await page.goto(url + (url.includes('?') ? '&' : '?') + 'margin=off');
+    assert(await page.locator('#bili-header-container').isVisible());
+    await ctx.unroute(url + '**');
+  }
+  console.log('PASS watch and search suppress duplicate headers on load, scroll and remount; original mode preserved');
   for (const theme of ['light', 'dark']) for (const glass of ['soft', 'liquid']) {
     await sw.evaluate(s => chrome.storage.local.set({ 'margin:settings': s }), { theme, glass, radius: glass === 'soft' ? 0 : 100, intro: false });
     for (const [name, url, host] of [
@@ -167,6 +195,46 @@ try {
     assert.ok(await menu.evaluate(el=>el.scrollWidth <= el.clientWidth + 1),'wide header clipped its shortcuts');
     assert.equal(await page.locator('#margin-watch-top .upload').evaluate(el=>getComputedStyle(el).whiteSpace),'nowrap');
   }
+  await page.goto('https://www.bilibili.com/video/BV1mdxN68E7F/', { waitUntil: 'domcontentloaded' });
+  const listen = page.locator('#margin-watch-top').getByRole('button', { name: '听歌', exact: true });
+  await listen.waitFor();
+  assert.equal(await listen.isVisible(), true, 'listening entry should be visible by default');
+  await page.locator('#margin-watch-top .hd-settings').click();
+  await page.getByRole('tab', { name: '搜索与顶栏', exact: true }).click();
+  const pins = page.locator('#margin-watch-top .zone-pins');
+  assert.equal(await pins.isVisible(), false);
+  const openPins = page.getByRole('button', { name: /常用分区/ });
+  await openPins.click();
+  const choices = page.getByRole('group', { name: '固定常用分区' });
+  for (const name of ['游戏', '国创', '纪录片', '电影']) await choices.getByRole('button', { name, exact: true }).click();
+  await pins.locator('a').nth(2).waitFor();
+  assert.deepEqual(await pins.locator('a').allTextContents(), ['游戏', '国创', '纪录片']);
+  assert.equal(await pins.locator('a').nth(1).getAttribute('href'), 'https://www.bilibili.com/guochuang/');
+  await page.reload();
+  await pins.locator('a').nth(2).waitFor();
+  for (const width of [1920, 1440, 1320, 1024]) {
+    await page.setViewportSize({width, height:960});
+    assert.equal(await pins.isVisible(), width >= 1320);
+    assert(await page.locator('#margin-watch-top .top').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'header overflow at ' + width);
+  }
+  assert(await page.locator('#margin-watch-top .et-btn[aria-label="分区"]').isVisible());
+  await page.setViewportSize({width:1920,height:960});
+  await page.locator('#margin-watch-top .hd-settings').click();
+  await page.getByRole('tab', { name: '搜索与顶栏', exact: true }).click();
+  console.log('PASS pins persist in selection order, cap at three and collapse on narrow screens');
+  await page.getByRole('button', { name: /顶栏入口/ }).click();
+  const listenToggle = page.getByRole('switch', { name: '顶栏显示听歌', exact: true });
+  assert.equal(await listenToggle.getAttribute('aria-checked'), 'true');
+  await listenToggle.click();
+  await listen.waitFor({ state: 'hidden' });
+  assert.equal(await sw.evaluate(async () => {
+    const settings = (await chrome.storage.local.get('margin:settings'))['margin:settings'];
+    return settings.headHide.includes('听歌');
+  }), true, 'hiding the listening entry should persist in headHide');
+  await listenToggle.click();
+  await listen.waitFor();
+  assert.equal(await listen.isVisible(), true, 'listening entry should reappear when re-enabled');
+  console.log('PASS listening entry toggles from the top-bar drawer and persists');
   assert.deepEqual(errors, []);
 } finally {
   writeFileSync(join(out, 'results.json'), JSON.stringify({ results, errors }, null, 2));

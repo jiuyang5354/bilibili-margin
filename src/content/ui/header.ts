@@ -4,6 +4,7 @@
  */
 import { every } from '../sched';
 import { loadSettings, onSettingsChange, type Settings } from '../../shared/settings';
+import { ZONES } from '../../shared/zones';
 import { nav } from '../api/http';
 import { positiveId } from '../../shared/json';
 import { LOGOUT_KEY, sessionEvents, account, dynamicUpdates, resetDynamicBaseline, unreadTotal } from '../api/account';
@@ -24,6 +25,7 @@ import { acceptTextDrop } from './text-drop';
 import { hotSearch } from '../api/search';
 import { onUiMotionChange, uiReducedMotion } from '../motion';
 import { commandKeys } from './command-shortcut';
+import { ariaShortcut, DEFAULT_SHORTCUTS, isShortcutRecording } from '../../shared/shortcuts';
 
 /** 顶栏左上角的小电视：开场动画结束时图标就飞落到这里 */
 function tv(): HTMLElement { const s = h('span', { class: 'tv', 'aria-hidden': 'true' }); setMarkup(s, BILI_TIGHT); liveTv(s); return s; }
@@ -52,6 +54,7 @@ export const SITE_LINKS: TabSpec[] = [
 type OpenSearch = (q: string, origin?: HTMLElement) => void;
 export const SEARCH_COMMAND_ENTRY = '搜索页命令按钮';
 export const COURSE_ENTRY: TabSpec = { title: '课程', icon: ICONS.book, href: 'https://mall.bilibili.com/lesson/list' };
+export const LISTEN_ENTRY = '听歌';
 
 function searchField(onSearch?: OpenSearch): HTMLFormElement {
   let searchStyle: Settings['searchStyle'] = 'classic';
@@ -139,7 +142,7 @@ function searchField(onSearch?: OpenSearch): HTMLFormElement {
 
   search.dataset.tip = '搜索';
   if (!onSearch) addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isShortcutRecording() || e.defaultPrevented || e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
     const typing = e.composedPath().some((n) => n instanceof HTMLInputElement || n instanceof HTMLTextAreaElement || (n instanceof HTMLElement && n.isContentEditable));
     if (!typing) { e.preventDefault(); input.focus(); }
   });
@@ -166,11 +169,11 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: (theme: BinaryTheme)
   const upload = h('a', { class: 'upload', title: '投稿', 'aria-label': '投稿', href: 'https://member.bilibili.com/platform/upload/video/frame', target: '_blank', rel: 'noopener' }, icon(ICONS.upload), h('span', {}, '投稿'));
   const command = o.commandOnly && o.onSearch ? commandButton(o.onSearch) : null;
   const search = command ?? searchField(o.onSearch);
-  const syncShortcut = (enabled: boolean) => {
-    search.dataset.kbd = commandKeys(enabled && !!o.onSearch).join(' ');
+  const syncShortcut = (enabled: boolean, binding = DEFAULT_SHORTCUTS.commandPalette) => {
+    search.dataset.kbd = commandKeys(enabled && !!o.onSearch, undefined, binding).join(' ');
     if (command) {
       command.querySelector('kbd')!.textContent = search.dataset.kbd;
-      command.setAttribute('aria-keyshortcuts', enabled ? 'Control+K Meta+K /' : '/');
+      command.setAttribute('aria-keyshortcuts', enabled ? `${ariaShortcut(binding)} /` : '/');
     }
   };
   syncShortcut(true);
@@ -195,7 +198,15 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: (theme: BinaryTheme)
     if (label === '消息') msgPop = pop;
   }
   // 默认保留旧版顺序；自定义排序包含个人入口时，各项按同一序列排列。
+  const pins = h('nav', { class: 'zone-pins lg', 'aria-label': '常用分区' });
+  const paintPins = (titles: string[]) => {
+    pins.replaceChildren(...titles.map(title => {
+      const [, path] = ZONES.find(([name]) => name === title)!;
+      return h('a', { href: `https://www.bilibili.com/${path}`, target: '_blank', rel: 'noopener' }, title);
+    }));
+  };
   const applyPrefs = (st: Settings) => {
+    paintPins(st.pinnedZones);
     tabsNav.el.classList.toggle('et-labels', st.headLabels);
     upload.hidden = st.headHide.includes('投稿');
     if (command) command.hidden = st.headHide.includes(SEARCH_COMMAND_ENTRY);
@@ -213,18 +224,18 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: (theme: BinaryTheme)
     tabsNav.thumb.style.order = '-1';
     if (tabsNav.thumb.hasAttribute('data-on')) tabsNav.place();
   };
-  loadSettings().then(st => { applyPrefs(st); syncShortcut(st.cmdK); tabsNav.setHover(st.headHover); }).catch(() => {});
+  loadSettings().then(st => { applyPrefs(st); syncShortcut(st.cmdK, st.shortcuts.commandPalette); tabsNav.setHover(st.headHover); }).catch(() => {});
   onSettingsChange((n, p) => {
     if (n.headHover !== p.headHover) tabsNav.setHover(n.headHover);
-    if (n.cmdK !== p.cmdK) syncShortcut(n.cmdK);
-    if (n.courseEnabled !== p.courseEnabled || n.headLabels !== p.headLabels || n.headHide.join() !== p.headHide.join() || n.headOrder.join() !== p.headOrder.join()) applyPrefs(n);
+    if (n.cmdK !== p.cmdK || n.shortcuts.commandPalette !== p.shortcuts.commandPalette) syncShortcut(n.cmdK, n.shortcuts.commandPalette);
+    if (n.courseEnabled !== p.courseEnabled || n.headLabels !== p.headLabels || n.headHide.join() !== p.headHide.join() || n.headOrder.join() !== p.headOrder.join() || n.pinnedZones.join() !== p.pinnedZones.join()) applyPrefs(n);
   });
   // 屏蔽词/隐藏广告变化后，悬停列表的 60 秒缓存要失效
   o.filter?.onChange(() => popHandles.forEach((p) => p.invalidate()));
   const sunMoon = createSunMoon(o.onTheme, o.onThemeReveal);
   const settingsBtn = o.onSettings ? createSettingsButton(o.onSettings) : null;
   const el = h('header', { class: 'top' },
-    h('a', { class: 'brand', href: 'https://www.bilibili.com/', title: '首页', 'aria-label': '首页' }, tv()),
+    h('div', { class: 'top-start' }, h('a', { class: 'brand', href: 'https://www.bilibili.com/', title: '首页', 'aria-label': '首页' }, tv()), pins),
     search,
     h('div', { class: 'acts' }, tabsNav.el, sunMoon.el, settingsBtn, upload, userSlot),
   );
