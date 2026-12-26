@@ -175,6 +175,8 @@ export interface Settings {
   idDrag: boolean;
   /** 动态页左侧关注列表，顶部头像条独立保留 */
   feedFollowList: boolean;
+  /** 动态页按关注分组筛选（实验，默认关闭）：特别关注/默认/自建分组各一档，按转发者（动态作者）归类 */
+  feedGroupFilter: boolean;
   /** 低配设备减少动画（v0.47）：暂停背景/天气/悬停动画并压缩过渡 */
   reduceMotion: boolean;
   /** 控件动画；独立于背景和天气的动态效果 */
@@ -299,6 +301,7 @@ export const DEFAULTS: Settings = {
   bodyFont: '',
   idDrag: false,
   feedFollowList: true,
+  feedGroupFilter: false,
   reduceMotion: false,
   uiEffects: true,
   paletteSpeed: 100,
@@ -412,6 +415,7 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     bodyFont: cleanFont(r.bodyFont),
     idDrag: r.idDrag === true,
     feedFollowList: r.feedFollowList !== false,
+    feedGroupFilter: r.feedGroupFilter === true,
     reduceMotion: r.reduceMotion === true,
     uiEffects: r.uiEffects !== false,
     paletteSpeed: clampPaletteSpeed(r.paletteSpeed),
@@ -584,6 +588,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (r.hdrStrength === 'soft' || r.hdrStrength === 'standard' || r.hdrStrength === 'vivid') out.hdrStrength = r.hdrStrength;
   if (typeof r.autoplayExt === 'boolean') out.autoplayExt = r.autoplayExt;
   if (typeof r.feedFollowList === 'boolean') out.feedFollowList = r.feedFollowList;
+  if (typeof r.feedGroupFilter === 'boolean') out.feedGroupFilter = r.feedGroupFilter;
   if (typeof r.paletteSpeed === 'number') out.paletteSpeed = clampPaletteSpeed(r.paletteSpeed);
   if (r.searchStyle === 'classic' || r.searchStyle === 'new') out.searchStyle = r.searchStyle;
   if (typeof r.hideHotSearch === 'boolean') out.hideHotSearch = r.hideHotSearch;

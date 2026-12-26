@@ -583,6 +583,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   /* ---------- 实验功能：App 推荐流（v0.48） ---------- */
   const appT = toggle(s0.appFeed, 'App 推荐流', (v) => save({ appFeed: v }));
   const rankT = toggle(s0.rerank, 'X 式重排', (v) => save({ rerank: v }));
+  const groupT = toggle(s0.feedGroupFilter, '动态页分组筛选', (v) => save({ feedGroupFilter: v }));
   const appStat = h('small', { class: 'af-stat' }, '…');
   const appQrBox = h('div', { class: 'af-qr', hidden: true });
   const appQrNote = h('small', { class: 'af-note' });
@@ -916,7 +917,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       h('p', { class: 'sd-note' }, '用 B 站 App 扫码授权，可随时取消。默认重启浏览器后需重新扫码。'),
       row('记住授权', '默认关闭。开启后在本机保留最多 30 天，以 B 站有效期为上限；关闭后仅保留当前会话。', rememberT),
       h('div', { class: 'af-row' }, appStat, h('div', { class: 'data-acts' }, appBtn, appOff)), appQrBox, appQrNote),
-    row('X 式重排', '按你的观看历史重新排：常看完的 UP 往前，秒退和「不感兴趣」的往后，混入关注的人 48 小时内的新稿，看过的不再出现。只在本机计算，可和 App 推荐流一起用', rankT));
+    row('X 式重排', '按你的观看历史重新排：常看完的 UP 往前，秒退和「不感兴趣」的往后，混入关注的人 48 小时内的新稿，看过的不再出现。只在本机计算，可和 App 推荐流一起用', rankT),
+    row('动态页分组筛选', '按特别关注、默认分组或自建分组筛选动态。转发按转发者归类，连续三页未命中时可手动继续。', groupT));
 
   const deps: [HTMLElement, ...(() => boolean)[]][] = [
     [batchAutoSizeT, on(batchNavT)], [batchSizeIn, on(batchNavT), off(batchAutoSizeT)],
@@ -973,7 +975,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [webS, 'webScroll'], [spdK, 'speedKeys'], [rememberSpeedT, 'rememberSpeed'], [treeT, 'replyTree'], [airT, 'danmakuAirborne'], [jumpT, 'danmakuJump'], [cdnList, 'cdn'],
     [kw, { filters: 'keywords' }], [ups, { filters: 'ups' }], [views, { filters: 'minViews' }], [dur, { filters: 'minDuration' }],
     [adsT, 'hideAds'], [sponsorT, 'sponsorSkip'], [externalT, 'privacyExternal'], [updateInterval, 'updateInterval'],
-    [historyT, 'searchHistory'], [appT, 'appFeed'], [rankT, 'rerank'],
+    [historyT, 'searchHistory'], [appT, 'appFeed'], [rankT, 'rerank'], [groupT, 'feedGroupFilter'],
   ];
   const reset = async (keys: Preference[], button: HTMLButtonElement, section = false) => {
     try {
@@ -1031,6 +1033,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       hideHotT.setAttribute('aria-checked', String(s.hideHotSearch));
       appT.setAttribute('aria-checked', String(s.appFeed));
       rankT.setAttribute('aria-checked', String(s.rerank));
+      groupT.setAttribute('aria-checked', String(s.feedGroupFilter));
       sponsorT.setAttribute('aria-checked', String(s.sponsorSkip));
       jumpT.setAttribute('aria-checked', String(s.danmakuJump));
       airT.setAttribute('aria-checked', String(s.danmakuAirborne));
