@@ -142,11 +142,13 @@ try {
   assert.equal(await button.locator('.m-speed-value').textContent(), '1.2×');
   checks.push('X / C / Z shortcuts share the same displayed rate and preserve the last speed');
 
+  // Native writes update the media immediately, but the player repaints on ratechange.
   await page.locator('.bpx-player-video-wrap video').evaluate((video) => {
     video.defaultPlaybackRate = 1.75;
     video.playbackRate = 1.75;
   });
-  assert.equal(await button.locator('.m-speed-value').textContent(), '1.75×');
+  await button.locator('.m-speed-value').filter({ hasText: /^1\.75×$/ }).waitFor({ state: 'attached', timeout: 2000 });
+  assert.equal(await rate(), 1.75);
   assert.equal(await menu.locator('.m-speed-option[aria-checked="true"]').count(), 0);
   await page.keyboard.press('c');
   assert.equal(await rate(), 1.9);
