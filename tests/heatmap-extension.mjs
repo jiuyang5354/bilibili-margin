@@ -26,7 +26,11 @@ try {
   await page.goto('https://www.bilibili.com/');
   const card = page.locator('#margin-root .fp-card'), cell = key => card.locator(`.fp-cells [data-k="${key}"]`);
   await check('raised glass follows actual seconds in week, year and month', async () => {
+    // Wait until the worker has merged the legacy day before capturing the
+    // snapshot. Restoring a pre-migration snapshot would erase the older day.
+    await card.locator(`.fp-week [data-k="${older}"][data-l="1"]`).waitFor();
     const saved = await worker.evaluate(async () => (await chrome.storage.local.get('margin:activity'))['margin:activity']);
+    assert.equal(saved[older].s, 600);
     const setSeconds = s => worker.evaluate(({saved, older, s}) =>
       chrome.storage.local.set({'margin:activity':{...saved,[older]:{s,f:'08:00'}}}), {saved, older, s});
     const dot = card.locator(`.fp-week [data-k="${older}"]`);
@@ -51,6 +55,7 @@ try {
     await card.locator(`.fp-day-b:not(.fp-glass-day)[data-k="${older}"][title*="2 小时 59 分"]`).waitFor();
     await worker.evaluate(data => chrome.storage.local.set({'margin:activity':data}),saved);
     await card.getByRole('button',{name:'收起足迹'}).click();
+    await card.locator(`.fp-week [data-k="${older}"][data-l="1"]`).waitFor();
     await page.emulateMedia({reducedMotion:'no-preference'});
   });
   await check('sparse histories show a real seven-day strip and remember keyboard expansion', async () => {
