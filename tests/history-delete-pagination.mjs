@@ -167,6 +167,27 @@ try {
   assert.equal(await root.locator('.hi-head .eyebrow span').last().textContent(), '18 条');
   results.push('a stale previous-category response cannot end pagination for the current category');
 
+  const searches = [];
+  await ctx.route('**/x/web-interface/history/search?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const kind = params.get('business'), pn = Number(params.get('pn'));
+    searches.push([kind, pn, params.get('keyword')]);
+    const live = { title: '直播结果', view_at: todayNoon, history: { business: 'live', oid: 601 } };
+    const article = { title: '专栏结果', view_at: todayNoon, history: { business: 'article', oid: 602 } };
+    const skip = kind === 'live' && pn === 1;
+    return json(route, { code: 0, data: { list: skip ? [article] : [article, live], has_more: skip } });
+  });
+  await root.getByRole('radio', { name: '直播', exact: true }).click();
+  await root.locator('.hi-input').fill('结果');
+  await root.locator('.hi-title', { hasText: '直播结果' }).waitFor();
+  assert.deepEqual(await root.locator('.hi-title').allTextContents(), ['直播结果']);
+  assert.equal(await root.locator('.ms-empty').count(), 0);
+  await root.getByRole('radio', { name: '专栏', exact: true }).click();
+  await root.locator('.hi-title', { hasText: '专栏结果' }).waitFor();
+  assert.deepEqual(await root.locator('.hi-title').allTextContents(), ['专栏结果']);
+  assert.deepEqual(searches, [['live', 1, '结果'], ['live', 2, '结果'], ['article', 1, '结果']]);
+  results.push('keyword searches keep the selected category across empty pages and reset pagination on category changes');
+
   assert.deepEqual(errors, []);
   results.forEach((r) => console.log('PASS ' + r));
 } finally {

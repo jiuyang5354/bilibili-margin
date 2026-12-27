@@ -49,9 +49,12 @@ export async function historyList(kind: HistKind, c: Cursor | null): Promise<{ l
   return { list, cursor: list.length && cur && decimalId(cur.max) !== undefined && (positiveId(cur.max) || cur.view_at) ? { max: cur.max, view_at: cur.view_at, business: cur.business ?? '' } : null };
 }
 
-export async function historySearch(keyword: string, page: number): Promise<{ list: HistItem[]; more: boolean }> {
-  const d = await getJSON<any>('/x/web-interface/history/search', { pn: page, keyword, business: 'all' });
-  const list = (d.list ?? []).map(toItem);
+export async function historySearch(keyword: string, page: number, kind: HistKind = 'all'): Promise<{ list: HistItem[]; more: boolean }> {
+  const d = await getJSON<any>('/x/web-interface/history/search', { pn: page, keyword, business: kind });
+  // Some responses mix categories. Keep the server's pagination even when a
+  // whole page is filtered out, so later matches remain reachable.
+  const list = (d.list ?? []).map(toItem).filter((item: HistItem) =>
+    kind === 'all' || item.kind === kind || (kind === 'article' && item.kind === 'article-list'));
   return { list, more: !!d.has_more };
 }
 
