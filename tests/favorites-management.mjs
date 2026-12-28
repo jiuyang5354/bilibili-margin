@@ -345,6 +345,85 @@ try {
   assert(await button('移动所选').isDisabled());
   checks.push('移动断线且视频不在任一文件夹时标记无法确认，避免重试无效源');
 
+  // Reproduce the page boundary moving under a single-item write. Keep
+  // automatic paging off with the duration filter, then resume it manually.
+  loseMove = false;
+  resources.set('404', media(4000, 24));
+  await page.setViewportSize({ width: 1440, height: 720 });
+  await open(true);
+  await tile('404').locator('.gf-hit').click();
+  const cards = sheet.locator('.fav-grid .card:not(.sk)');
+  const card = id => cards.filter({ hasText: `收藏视频 ${id}` });
+  await card(4019).waitFor();
+  await button('时长').click();
+  const minimum = sheet.getByLabel('最短时长（分钟）');
+  await minimum.fill('2');
+  assert.equal(await cards.count(), 20);
+  assert(await card(4000).isHidden());
+  page.once('dialog', dialog => dialog.accept());
+  await card(4003).getByRole('button', { name: /^取消收藏：/ }).click();
+  await card(4020).waitFor({ timeout: 5000 });
+  assert.equal(await card(4003).count(), 0);
+  assert.equal(await cards.count(), 20);
+  // Hold a snapshot of page 2 across the move. Its first item slides onto
+  // page 1, so applying this stale response would duplicate that item.
+  let releaseOldPage;
+  const oldPage = new Promise(resolve => { releaseOldPage = resolve; });
+  const isSecondPage = url => p(url).get('media_id') === '404' && p(url).get('pn') === '2';
+  await context.route(url => isSecondPage(url), async route => {
+    const medias = resources.get('404').slice(20);
+    await oldPage;
+    await route.fulfill({ json: ok({ medias, has_more: false }), headers: {
+      'access-control-allow-origin': 'https://www.bilibili.com', 'access-control-allow-credentials': 'true',
+    } });
+  }, { times: 1 });
+  const started = context.waitForEvent('request', { predicate: request => isSecondPage(request.url()), timeout: 5000 });
+  await next.click();
+  await started;
+  await card(4006).getByRole('button', { name: '移动到…', exact: true }).click();
+  await card(4006).getByRole('button', { name: '确认移动', exact: true }).click();
+  await card(4021).waitFor({ timeout: 5000 });
+  assert.equal(await minimum.inputValue(), '2');
+  assert(await card(4000).isHidden());
+  const stale = context.waitForEvent('response', { predicate: response => isSecondPage(response.url()), timeout: 5000 });
+  releaseOldPage();
+  await (await stale).finished();
+  await card(4023).waitFor();
+  await page.evaluate(async () => { for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame); });
+  assert.deepEqual(await cards.locator('a.title').allTextContents(), resources.get('404').map(item => item.title));
+  assert.equal(await next.count(), 0);
+  checks.push('单条取消和移动后补齐跨页视频，保留时长筛选，后页顺序正确且没有重复');
+
+  // While a failed refill is paused, removals can shift unseen entries
+  // back by more than a page. The old item 4040 now belongs on page 1.
+  resources.set('404', media(4000, 62));
+  await open(true);
+  await tile('404').locator('.gf-hit').click();
+  await card(4019).waitFor();
+  await button('时长').click();
+  await minimum.fill('2');
+  await next.click();
+  await card(4039).waitFor();
+  await context.route(isSecondPage, route => route.abort('failed'), { times: 1 });
+  const retryPage = button('重试加载');
+  for (let id = 4001; id <= 4021; id++) {
+    page.once('dialog', dialog => dialog.accept());
+    await card(id).getByRole('button', { name: /^取消收藏：/ }).click();
+    await card(id).waitFor({ state: 'detached' });
+    if (id === 4001) await retryPage.waitFor();
+  }
+  await retryPage.click();
+  await card(4040).waitFor({ timeout: 5000 });
+  assert.equal(await minimum.inputValue(), '2');
+  assert(await card(4000).isHidden());
+  await next.click();
+  await card(4060).waitFor();
+  await next.click();
+  await card(4061).waitFor();
+  assert.deepEqual(await cards.locator('a.title').allTextContents(), resources.get('404').map(item => item.title));
+  assert.equal(await next.count(), 0);
+  checks.push('补页失败期间连续取消 21 项，重试后保留筛选并可翻到底，跨页视频无遗漏');
+
   await sheet.getByRole('radio', { name: '订阅内容', exact: true }).click();
   await sheet.getByText('订阅内容 · 只读', { exact: true }).waitFor();
   assert.equal(await button('批量管理').count(), 0);
