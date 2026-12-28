@@ -1,4 +1,5 @@
-import type { LiveUp } from '../api/dyn';
+import { liveCover, type LiveUp } from '../api/dyn';
+import { readJson } from '../../shared/json';
 import { h } from '../dom';
 import type { FilterRuntime } from '../filter-runtime';
 
@@ -16,12 +17,46 @@ export function mountHomeLive(grid: HTMLElement, status: HTMLElement, rooms: Liv
   document.addEventListener('visibilitychange', stop, { signal });
   window.addEventListener('pagehide', stop, { signal });
 
+  // The following list sometimes returns only the streamer's avatar. Fill missing
+  // artwork in batches, without delaying cards or replacing an active preview.
+  const targets = new Map<LiveUp, HTMLElement>();
+  const requested = new Set<LiveUp>();
+  async function fillCovers(missing: LiveUp[]) {
+    for (let offset = 0; offset < missing.length && !signal.aborted; offset += 40) {
+      const batch = missing.slice(offset, offset + 40);
+      const query = new URLSearchParams();
+      for (const room of batch) query.append('uids[]', String(room.mid));
+      const timeout = AbortSignal.timeout(5000);
+      const response = await fetch('https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids?' + query, {
+        credentials: 'omit', signal: AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      if (!response.ok) return;
+      const body = await readJson(response);
+      if (signal.aborted || body.code !== 0) return;
+      for (const room of batch) {
+        const info = body.data?.[String(room.mid)];
+        if (!info || ![info.room_id, info.short_id].some(id => room.url === 'https://live.bilibili.com/' + id)) continue;
+        const url = liveCover(info);
+        if (!url || url === room.face) continue;
+        room.cover = url;
+        targets.get(room)?.prepend(artwork(url));
+      }
+    }
+  }
+
+  function artwork(src: string) {
+    const image = h('img', { src, alt: '', loading: 'lazy', decoding: 'async' });
+    image.onerror = () => image.remove();
+    return image;
+  }
+
   function card(room: LiveUp): HTMLElement {
     const link = { href: room.url, target: '_blank' };
     const title = room.title || (room.name ? room.name + ' 的直播间' : '直播间');
     const cover = h('a', { ...link, class: 'cover', 'aria-label': title },
-      (room.cover || room.face) && h('img', { src: room.cover || room.face, alt: '', loading: 'lazy', decoding: 'async' }),
+      room.cover && artwork(room.cover),
       h('span', { class: 'dur' }, '直播中'));
+    if (!room.cover && room.mid) targets.set(room, cover);
     cover.addEventListener('pointerenter', e => {
       if (e.pointerType === 'touch' || !enabled()) return;
       stop();
@@ -46,8 +81,12 @@ export function mountHomeLive(grid: HTMLElement, status: HTMLElement, rooms: Liv
 
   function paint() {
     stop();
+    targets.clear();
     const visible = rooms.filter(r => filter.allows({ mid: r.mid, author: r.name, title: r.title }));
     grid.replaceChildren(...visible.map(card));
+    const missing = [...targets.keys()].filter(room => !requested.has(room));
+    missing.forEach(room => requested.add(room));
+    if (missing.length) void fillCovers(missing).catch(() => {});
     grid.style.minHeight = '';
     status.textContent = visible.length ? '' : rooms.length ? '直播间已被当前规则过滤' : '关注的 UP 主暂时没有开播';
   }
