@@ -206,6 +206,7 @@ export class WatchHdrController {
   private lifetime = new AbortController();
   private suspended = false;
   private feedbackUntil = 0;
+  private hideButton: boolean;
   private button?: HTMLButtonElement;
   private video: HTMLVideoElement | null = null;
   private shortcuts: ShortcutMap;
@@ -214,6 +215,7 @@ export class WatchHdrController {
   });
 
   constructor(settings: Settings, private tip: (text: string) => void) {
+    this.hideButton = settings.hideHdrButton;
     this.enabled = settings.hdrEnhance;
     this.strength = settings.hdrStrength;
     this.shortcuts = settings.shortcuts;
@@ -238,6 +240,7 @@ export class WatchHdrController {
   }
 
   update(settings: Settings): void {
+    this.hideButton = settings.hideHdrButton;
     if (!this.saving) this.enabled = settings.hdrEnhance;
     const changedStrength = this.strength !== settings.hdrStrength;
     this.strength = settings.hdrStrength;
@@ -284,7 +287,7 @@ export class WatchHdrController {
     // Wait until Bilibili has claimed the server-rendered controls and video wrapper.
     const container = player?.closest('[data-server-rendered]') ? null : player;
     const controls = container?.querySelector('.bpx-player-control-bottom-right');
-    if (controls) {
+    if (controls && !this.hideButton) {
       if (!this.button) {
         const button = this.button = document.createElement('button');
         button.type = 'button';

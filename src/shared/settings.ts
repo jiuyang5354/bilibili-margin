@@ -195,6 +195,7 @@ export interface Settings {
   /** RTX 视频增强直通兼容：关闭播放器圆角裁剪与叠加层滤镜，确保视频直通 Windows DirectComposition 硬件叠加层 */
   rtxCompat: boolean;
   /** 播放页 SDR 转 HDR 增强（默认关闭，可用播放器 HDR 按钮或 Alt+H 一键开关） */
+  hideHdrButton: boolean;
   hdrEnhance: boolean;
   /** SDR 转 HDR 增强强度 */
   hdrStrength: 'soft' | 'standard' | 'vivid';
@@ -312,6 +313,7 @@ export const DEFAULTS: Settings = {
   videoGlow: false,
   hideEndRecs: false,
   rtxCompat: false,
+  hideHdrButton: false,
   hdrEnhance: false,
   hdrStrength: 'standard',
   autoplayExt: false,
@@ -433,6 +435,7 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     videoGlow: r.videoGlow === true,
     hideEndRecs: r.hideEndRecs === true,
     rtxCompat: r.rtxCompat === true,
+    hideHdrButton: r.hideHdrButton === true,
     hdrEnhance: r.hdrEnhance === true,
     hdrStrength: r.hdrStrength === 'soft' || r.hdrStrength === 'vivid' ? r.hdrStrength : 'standard',
     autoplayExt: r.autoplayExt === true,
@@ -584,6 +587,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (typeof r.videoGlow === 'boolean') out.videoGlow = r.videoGlow;
   if (typeof r.hideEndRecs === 'boolean') out.hideEndRecs = r.hideEndRecs;
   if (typeof r.rtxCompat === 'boolean') out.rtxCompat = r.rtxCompat;
+  if (typeof r.hideHdrButton === 'boolean') out.hideHdrButton = r.hideHdrButton;
   if (typeof r.hdrEnhance === 'boolean') out.hdrEnhance = r.hdrEnhance;
   if (r.hdrStrength === 'soft' || r.hdrStrength === 'standard' || r.hdrStrength === 'vivid') out.hdrStrength = r.hdrStrength;
   if (typeof r.autoplayExt === 'boolean') out.autoplayExt = r.autoplayExt;

@@ -303,6 +303,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const endRecsT = toggle(s0.hideEndRecs, '隐藏片尾推荐', (v) => save({ hideEndRecs: v }));
   const cornersT = toggle(s0.playerCorners, '播放器圆角', (v) => save({ playerCorners: v }));
   const rtxCompatT = toggle(s0.rtxCompat, 'RTX 视频增强兼容', (v) => save({ rtxCompat: v }));
+  const hideHdrT = toggle(s0.hideHdrButton, '隐藏播放器 HDR 按钮', v => save({ hideHdrButton: v }));
   const hdrEnhanceT = toggle(s0.hdrEnhance, 'SDR 转 HDR 增强', (v) => save({ hdrEnhance: v }));
   const hdrStrengthS = segmented<Settings['hdrStrength']>([['soft', '柔和'], ['standard', '标准'], ['vivid', '鲜明']], s0.hdrStrength, (v) => save({ hdrStrength: v }));
   const autoExtT = toggle(s0.autoplayExt, '连播方式扩展', (v) => save({ autoplayExt: v }));
@@ -869,11 +870,12 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('HD 分栏布局', '左栏大屏播放、右栏独立滚动查看评论或推荐（仅普通播放页且视口 ≥1024px 生效，开启后优先于自动宽屏）', watchHdLayoutT),
     row('HD 右侧栏宽度', '调整 HD 分栏右侧评论 / 推荐区宽度', watchHdWidthS),
     row('HD 右侧默认显示', '打开视频时右侧优先展示评论或相关推荐', watchHdTabS),
-    row('视频氛围光', '在播放器四周显示随画面变化的柔光，受限视频不显示', glowT),
+    row('视频氛围光', '播放时随画面变化，暂停时淡出，受限视频不显示', glowT),
     row('隐藏片尾推荐', '隐藏播放结束时的推荐卡片，保留原有连播设置', endRecsT),
     row('播放器圆角', '关闭后保留完整矩形画面，其他卡片圆角不变', cornersT),
     row('RTX 视频增强兼容', '关闭播放器圆角裁剪与视频区遮罩，保证直通硬件叠加层以稳定触发 NVIDIA RTX 超分 / RTX HDR', rtxCompatT),
     hdrRow,
+    row('隐藏播放器 HDR 按钮', '只隐藏播放器控制栏上的 HDR 按钮，快捷键和增强设置仍然可用', hideHdrT),
     row('HDR 增强强度', '调整 SDR 转 HDR 的高光拓展幅度', hdrStrengthS),
     row('评论背景不透明度', '只调整播放页评论底色。0% 全透明，滑到最左端跟随主题', opacityS),
     row('评论字号', '视频、动态评论与输入文字大小（px）', cfsS),
@@ -970,7 +972,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [zonePills, 'pinnedZones'],
     [hoverT, 'headHover'], [labelsT, 'headLabels'], [headerStaticT, 'headerStatic'], [headList, 'headHide', 'headOrder', 'courseEnabled'],
     [videoProgressT, 'videoProgress'], [videoProgressModeS, 'videoProgressMode'],
-    [watchHeaderHideT, 'watchHeaderHide'], [watchHdLayoutT, 'watchHdLayout'], [watchHdWidthS, 'watchHdWidth'], [watchHdTabS, 'watchHdTab'], [glowT, 'videoGlow'], [endRecsT, 'hideEndRecs'], [cornersT, 'playerCorners'], [rtxCompatT, 'rtxCompat'], [hdrEnhanceT, 'hdrEnhance'],
+    [watchHeaderHideT, 'watchHeaderHide'], [watchHdLayoutT, 'watchHdLayout'], [watchHdWidthS, 'watchHdWidth'], [watchHdTabS, 'watchHdTab'], [glowT, 'videoGlow'], [endRecsT, 'hideEndRecs'], [cornersT, 'playerCorners'], [rtxCompatT, 'rtxCompat'], [hdrEnhanceT, 'hdrEnhance'], [hideHdrT, 'hideHdrButton'],
     [hdrStrengthS, 'hdrStrength'], [cfsS, 'commentSize'], [opacityS, 'commentOpacity'], [wideT, 'wide'], [autoExtT, 'autoplayExt'], [autoW, 'autoWeb'],
     [webS, 'webScroll'], [spdK, 'speedKeys'], [rememberSpeedT, 'rememberSpeed'], [treeT, 'replyTree'], [airT, 'danmakuAirborne'], [jumpT, 'danmakuJump'], [cdnList, 'cdn'],
     [kw, { filters: 'keywords' }], [ups, { filters: 'ups' }], [views, { filters: 'minViews' }], [dur, { filters: 'minDuration' }],
@@ -1061,6 +1063,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       endRecsT.setAttribute('aria-checked', String(s.hideEndRecs));
       cornersT.setAttribute('aria-checked', String(s.playerCorners));
       rtxCompatT.setAttribute('aria-checked', String(s.rtxCompat));
+      hideHdrT.setAttribute('aria-checked', String(s.hideHdrButton));
       hdrEnhanceT.setAttribute('aria-checked', String(s.hdrEnhance));
       hdrStrengthS.set(s.hdrStrength);
       autoExtT.setAttribute('aria-checked', String(s.autoplayExt));
