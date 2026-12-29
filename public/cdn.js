@@ -20,24 +20,30 @@
   const connect = () => document.dispatchEvent(new MouseEvent('margin:cdn-connect', { relatedTarget: channel, cancelable: true }));
   if (connect()) document.addEventListener('margin:cdn-ready', connect, { once: true });
 
+  const isPcdn = h => /(?:^|\.)mcdn\.bilivideo\.(?:com|cn)$|(?:^|\.)edge\.mountaintoys\.cn$|(?:^|\.)szbdyd\.com$/.test(h);
+  const mediaHost = h => /\.(?:bilivideo\.com|bilivideo\.cn|szbdyd\.com)$/.test(h)
+    || /(?:^|\.)edge\.mountaintoys\.cn$/.test(h) || h === 'upos-hz-mirrorakam.akamaized.net';
   const mediaUrl = (u) => {
     if (typeof u !== 'string') return;
     try {
       const x = new URL(u);
-      if (x.protocol !== 'https:' || x.username || x.password || x.port || !x.pathname.includes('/upgcxcode/')) return;
-      if (/\.(?:bilivideo\.com|bilivideo\.cn|szbdyd\.com)$/.test(x.hostname) || x.hostname === 'upos-hz-mirrorakam.akamaized.net') return x;
+      if (x.protocol !== 'https:' || x.username || x.password || !x.pathname.includes('/upgcxcode/')) return;
+      if (!mediaHost(x.hostname) || x.port && !isPcdn(x.hostname)) return;
+      return x;
     } catch (e) { /* Not a media URL. */ }
   };
-  // 一条流：取第一个 upos 地址（主地址是 PCDN 时就用备用里的）改成选中的主机
+  // 一条流：优先取 upos 地址；全是 PCDN 时只取 edge.mountaintoys.cn 的标准 /upgcxcode/ 地址，mcdn / szbdyd 仅留作备用
+  const isEdgeMirror = x => /(?:^|\.)edge\.mountaintoys\.cn$/.test(x.hostname) && /^\/upgcxcode\//.test(x.pathname);
   const fixStream = (s) => {
     if (!s || typeof s !== 'object') return false;
     let changed = false;
     for (const [main, back] of [['baseUrl', 'backupUrl'], ['base_url', 'backup_url'], ['url', 'backup_url']]) {
       if (typeof s[main] !== 'string') continue;
       const all = [s[main], ...(Array.isArray(s[back]) ? s[back] : [])].map(mediaUrl).filter(Boolean);
-      const ok = all.find(x => !/(?:^|\.)mcdn\.bilivideo\.cn$|\.szbdyd\.com$/.test(x.hostname));
+      const ok = all.find(x => !isPcdn(x.hostname)) || all.find(isEdgeMirror);
       if (!ok || ok.hostname === host && s[main] === ok.href) continue;
       if (Array.isArray(s[back])) s[back] = all.map(x => x.href);
+      ok.port = '';
       ok.hostname = host;
       s[main] = ok.href;
       changed = true;
