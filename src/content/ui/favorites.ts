@@ -39,6 +39,9 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
   let page = 1;
   let more = false;
   let busy = false;
+  let writingVideo = false, resumePaging = false;
+  let pendingRemovals = 0;
+  const seen = new Set<string>();
   let paused = false, pageFailed = false;
   let gen = 0;
   let folderList: Folder[] = [];
@@ -154,7 +157,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
   const retry = h('button', { type: 'button', class: 'fav-retry', onclick: () => {
     paused = false; recovery.hidden = true;
     for (const { gf } of previews.values()) previewObserver.observe(gf.el);
-    if (pageFailed || page === 1) void (isFollowGroup() ? loadFollow() : load());
+    if (pageFailed || page === 1 || pendingRemovals || resumePaging) void (isFollowGroup() ? loadFollow() : load());
   } }, '重试加载') as HTMLButtonElement;
   const recovery = h('div', { class: 'fav-recovery', role: 'status', hidden: '' });
   const updateRetry = () => { retry.disabled = busy || activePreviews > 0; };
@@ -287,7 +290,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
         void init(!owner);
       } else if (!paused) {
         previews.forEach(({ gf }) => previewObserver.observe(gf.el));
-        if (page === 1) void (isFollowGroup() ? loadFollow() : load());
+        if (page === 1 || pendingRemovals || resumePaging) void (isFollowGroup() ? loadFollow() : load());
       }
       showBody();
     };
@@ -300,6 +303,9 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     if (lifetime.signal.aborted) return;
     const g = ++listGen;
     duration = undefined;
+    pendingRemovals = 0;
+    resumePaging = false;
+    seen.clear();
     gen++; current = null; query = ''; searchScope = 'folder'; searchInput.value = ''; clearTimeout(searchTimer); more = false; busy = false; foldersBusy = false; folderPage = 1;
     paused = false; pageFailed = false; recovery.hidden = true;
     folderList = []; complete = false; sortDraft = null; dragged = null;
@@ -502,9 +508,22 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
 
   function acquireWrite(singleVideo = false) {
     if (lifetime.signal.aborted || writing || (singleVideo && (managing || sortDraft))) return;
+    if (singleVideo) {
+      writingVideo = true;
+      // A response issued around a write may use either the old or the new
+      // offsets. Resume the interrupted request only after the write settles.
+      if (busy) {
+        gen++;
+        busy = false;
+        if (!pendingRemovals) resumePaging = true;
+        grid.querySelectorAll('.card.sk').forEach(el => el.remove());
+      }
+    }
     updateWriteState(true);
     return () => {
       updateWriteState(false);
+      writingVideo = false;
+      if (singleVideo && (pendingRemovals || resumePaging) && !checkedAfterWrite) void load();
       const ready = checkedAfterWrite;
       checkedAfterWrite = undefined;
       if (ready) queueMicrotask(ready);
@@ -893,6 +912,9 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
 
   function reloadFolder() {
     if (!current) return;
+    pendingRemovals = 0;
+    resumePaging = false;
+    seen.clear();
     pageFailed = false;
     gen++;
     page = 1;
@@ -933,24 +955,35 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
   }
 
   async function load() {
-    if (paused || !sheet.isOpen() || !current || busy || !more) return;
+    if (lifetime.signal.aborted || paused || !sheet.isOpen() || !current || !more) return;
+    if (writingVideo || (busy && pendingRemovals)) { resumePaging = true; return; }
+    if (busy) return;
+    // After more than one page of removals, unseen items can move before
+    // the last loaded page. Restart with the same search and duration filters.
+    if (pendingRemovals > 20) { reloadFolder(); return; }
+    const filling = pendingRemovals > 0;
+    if (!filling) resumePaging = false;
+    const pn = filling ? page - 1 : page;
     busy = true;
     syncBatch();
     pageFailed = false;
     const g = gen;
     const activeQuery = query;
     const activeScope = searchScope;
-    const sk = [...skeleton(page === 1 ? 6 : 3).childNodes];
+    const sk = filling ? [] : [...skeleton(page === 1 ? 6 : 3).childNodes];
     grid.append(...sk);
     try {
-      const r = await (page === 1 && !activeQuery ? page1(current) : videos(current, page, activeQuery, activeScope));
+      const r = await (pn === 1 && !activeQuery ? page1(current) : videos(current, pn, activeQuery, activeScope));
       if (g !== gen) return;
       await filter?.prepare(r.list.map((v) => v.bvid));
       if (g !== gen) return;
-      page++;
+      page = pn + 1;
+      pendingRemovals = 0;
       sk.forEach((n) => (n as Element).remove());
       const start = grid.children.length;
       r.list.forEach((v, i) => {
+        if (filling && seen.has(v.bvid)) return;
+        seen.add(v.bvid);
         const card = videoCard(v, start + i, { compact: true });
         const folder = current!;
         if (writable(folder) && !(activeQuery && activeScope === 'all')) {
@@ -980,7 +1013,13 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
               if (preview) {
                 preview.raw = preview.raw.filter(item => item.bvid !== v.bvid); paintPreview(keyOf(folder));
               }
-              if (g === gen) { card.remove(); }
+              if (grid.contains(card)) {
+                card.remove();
+                // Offset pagination shifts by one after a removal. Replay only
+                // the last loaded page, keeping existing cards and scroll position.
+                if (more) pendingRemovals++;
+                else if (!grid.children.length) status.textContent = activeQuery ? `没有找到「${activeQuery}」相关视频` : '这个收藏夹是空的';
+              }
             }
             if (target) void allFolders().then(result => {
               if (!result) return;
@@ -998,6 +1037,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
         grid.append(card);
       });
       more = r.more;
+      if (!more) resumePaging = false;
       if (!more) status.replaceChildren(h('span', {}, grid.children.length ? '到底了' : activeQuery ? (activeScope === 'all' ? `全部收藏夹中没有找到「${activeQuery}」相关视频` : `没有找到「${activeQuery}」相关视频`) : '这个收藏夹是空的'));
     } catch (e) {
       if (g !== gen) return;
@@ -1005,7 +1045,10 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
       pageFailed = true;
       pause(e);
     } finally {
-      if (g === gen) { busy = false; updateRetry(); syncBatch(); }
+      if (g === gen) {
+        busy = false; updateRetry(); syncBatch();
+        if (filling && resumePaging && !paused) void load();
+      }
     }
   }
 

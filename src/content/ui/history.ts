@@ -181,12 +181,14 @@ export class HistoryApp {
       this.syncGroupVisibility();
       this.total += items.length;
       this.updateCount();
-      if (this.keyword && !this.done) {
+      // Local filters can hide an entire cursor page. The sentinel may remain
+      // in view, so keep a manual way forward for both paging modes.
+      if (!this.done) {
         const more = h('button', { class: 'ghost small', type: 'button' }, '加载更多');
         more.onclick = () => void this.load();
         this.status.append(more);
       } else if (!this.total) this.list.append(h('div', { class: 'ms-empty' }, h('p', {}, this.keyword ? `没有找到「${this.keyword}」` : '这里还空着')));
-      else if (this.done) this.status.textContent = '— 到底了 —';
+      else this.status.textContent = '— 到底了 —';
     } catch (e) {
       if (gen !== this.gen) return;
       sk.forEach((n) => n.remove());
@@ -253,6 +255,7 @@ export class HistoryApp {
             g.remove();
             if (g === this.group) { this.group = null; this.bucket = ''; }
           }
+          this.syncGroupVisibility();
           if (!this.list.querySelector('.hi-row:not(.sk)')) {
             if (this.done) {
               this.status.textContent = '';
