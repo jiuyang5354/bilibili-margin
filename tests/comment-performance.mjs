@@ -142,10 +142,12 @@ async function run(file, label) {
       commentFixture.tick();
       await flush();
       check(late.shadowRoot.adoptedStyleSheets.length === 1, 'fallback scan missed late shadow root');
+      scans = { calls: 0, elements: 0 };
       const adoptedCounts = [late, added, nested, nestedReplies].map(el => el.shadowRoot.adoptedStyleSheets.length);
       commentFixture.tick();
       await flush();
       check(JSON.stringify(adoptedCounts) === JSON.stringify([late, added, nested, nestedReplies].map(el => el.shadowRoot.adoptedStyleSheets.length)), 'fallback duplicated adopted sheets');
+      const idleScans = { ...scans };
       // Reapplying unchanged replies must preserve all native nodes; count writes
       // using MutationObserver, which sees native CSSOM and dataset mutations.
       const mutations = [];
@@ -164,7 +166,7 @@ async function run(file, label) {
         deepChain = chain[11999].style.order === '11999' && chain[11999].dataset.mDepth === '3';
       } catch (error) { deepChain = error.name; }
       return {
-        insertionScans, unchangedWrites, deepChain,
+        insertionScans, idleScans, unchangedWrites, deepChain,
         coverage: ['modern replies', 'legacy replies', 'duplicate authors', 'self replies', 'missing parents', 'replyTree off/on', 'native node identity/order', 'nested shadow insertion', 'dynamic reply styles', 'late shadow root', 'no duplicate sheets'],
       };
     });
@@ -178,6 +180,7 @@ try {
   results.push(optimized);
   assert.equal(optimized.unchangedWrites, 0, 'unchanged reply ordering rewrote attributes');
   assert.equal(optimized.deepChain, true, 'deep reply chain overflowed or changed depth');
+  assert(optimized.idleScans.elements < 20, 'fallback scan revisited stable shadow trees');
   assert(optimized.insertionScans.elements < 20, 'incremental insertion scanned existing comments');
   assert.equal(errors.length, 0, errors.join('\n'));
   console.log(JSON.stringify({ results, errors }, null, 2));

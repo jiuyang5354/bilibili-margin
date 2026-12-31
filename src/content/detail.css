@@ -77,6 +77,13 @@ html.margin-detail .opus-module-content a.opus-text-rich-hl { margin: 0 3px; tex
 html.margin-detail .opus-module-content a.opus-text-rich-hl svg { width: 16px !important; height: 16px !important; margin: 0 4px 0 2px !important; vertical-align: -2.5px !important; }
 html.margin-detail .opus-module-content .opus-para-pic, html.margin-detail .opus-module-content figure { margin: 28px 0 !important; }
 html.margin-detail .opus-module-content img, html.margin-detail .opus-module-content .b-img { border-radius: 12px !important; }
+/* Native MathJax images contain dark ink on a transparent background. */
+html.margin-detail .opus-module-content img.opus-formula-node {
+  border-radius: 0 !important; max-width: 100%; vertical-align: middle;
+}
+html.margin-detail[data-margin-theme="dark"] .opus-module-content img.opus-formula-node {
+  filter: invert(1) hue-rotate(180deg);
+}
 html.margin-detail .opus-module-content pre, html.margin-detail .opus-module-content code {
   font-family: var(--m-mono) !important; font-size: 13px !important; border-radius: 12px; background: var(--m-chip) !important; color: var(--m-ink) !important;
 }
