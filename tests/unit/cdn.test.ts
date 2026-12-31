@@ -59,6 +59,96 @@ describe('MAIN world playurl CDN', () => {
     expect(xhr.response).toBe(raw);
   });
 
+  it('将含 edge.mountaintoys.cn 的纯 PCDN 流替换为所选镜像节点并去掉非标准端口', async () => {
+    const edge = 'https://example.edge.mountaintoys.cn:4483/upgcxcode/1/2/sample.m4s?sign=test-edge';
+    const mcdn = 'https://example.mcdn.bilivideo.com:4483/upgcxcode/1/2/audio.m4s?sign=test-mcdn';
+    const body = JSON.stringify({ dash: {
+      video: [{ baseUrl: edge, backupUrl: [mcdn] }],
+      audio: [{ base_url: edge, backup_url: [] }],
+    } });
+    const out = JSON.parse(await (await install(body).window.fetch(api)).text());
+    expect(out.dash.video[0].baseUrl).toBe('https://' + host + '/upgcxcode/1/2/sample.m4s?sign=test-edge');
+    expect(out.dash.video[0].backupUrl).toEqual([edge, mcdn]);
+    expect(out.dash.audio[0].base_url).toBe('https://' + host + '/upgcxcode/1/2/sample.m4s?sign=test-edge');
+    expect(out.dash.audio[0].backup_url).toEqual([edge]);
+  });
+
+  it('edge 主地址优先让位给备份中的官方 upos，无备份数组时不改写 edge', async () => {
+    const edge = 'https://example.edge.mountaintoys.cn:4483/upgcxcode/1/2/edge.m4s?sign=mock-edge';
+    const body = JSON.stringify({
+      dash: { video: [
+        { baseUrl: edge, backupUrl: [backup] },
+        { baseUrl: edge },
+      ] },
+      durl: [
+        { url: edge, backup_url: [] },
+        { url: edge, backup_url: null },
+      ],
+    });
+    const out = JSON.parse(await (await install(body).window.fetch(api)).text());
+    expect(out.dash.video[0].baseUrl).toBe('https://' + host + '/upgcxcode/video.m4s?sign=xyz');
+    expect(out.dash.video[0].backupUrl).toEqual([edge, backup]);
+    expect(out.dash.video[1].baseUrl).toBe(edge);
+    expect(out.durl[0].url).toBe('https://' + host + '/upgcxcode/1/2/edge.m4s?sign=mock-edge');
+    expect(out.durl[0].backup_url).toEqual([edge]);
+    expect(out.durl[1].url).toBe(edge);
+  });
+
+  it('edge 仅接受标准 /upgcxcode/ 前缀，已命中目标节点不重复改写', async () => {
+    const edge = 'https://example.edge.mountaintoys.cn:4483/upgcxcode/1/2/edge.m4s?sign=mock-edge';
+    const target = 'https://' + host + '/upgcxcode/1/2/target.m4s?sign=mock-target';
+    const same = JSON.stringify({ dash: { video: [{ baseUrl: target, backupUrl: [edge] }] } });
+    expect(await (await install(same).window.fetch(api)).text()).toBe(same);
+
+    for (const candidate of [
+      'https://example.edge.mountaintoys.cn:4483/v1/resource/upgcxcode/1/2/sample.m4s?sign=mock-prefix',
+      'https://example.edge.mountaintoys.cn:4483/upgcxcode/../other/sample.m4s?sign=mock-trav',
+      'https://example.mcdn.bilivideo.com/v1/resource/upgcxcode/1/2/sample.m4s?sign=mock-mcdn',
+      'https://upos-hz-mirrorakam.akamaized.net:4483/upgcxcode/1/2/sample.m4s?sign=mock-akm',
+      'http://example.edge.mountaintoys.cn:4483/upgcxcode/1/2/sample.m4s?sign=mock-http',
+      'https://user:pass@example.edge.mountaintoys.cn:4483/upgcxcode/1/2/sample.m4s?sign=mock-cred',
+      'https://fake-edge.mountaintoys.cn:4483/upgcxcode/1/2/sample.m4s?sign=mock-lookalike',
+      'https://example.edge.mountaintoys.cn./upgcxcode/1/2/sample.m4s?sign=mock-dot',
+    ]) {
+      const unchanged = JSON.stringify({ dash: { video: [{ baseUrl: candidate, backupUrl: [] }] } });
+      expect(await (await install(unchanged).window.fetch(api)).text()).toBe(unchanged);
+    }
+
+    const bareSz = 'https://szbdyd.com:8082/upgcxcode/1/2/sample.m4s?sign=mock-sz';
+    const withBareSz = JSON.stringify({ dash: { video: [{ baseUrl: edge, backupUrl: [bareSz] }] } });
+    const out = JSON.parse(await (await install(withBareSz).window.fetch(api)).text());
+    expect(out.dash.video[0].baseUrl).toBe('https://' + host + '/upgcxcode/1/2/edge.m4s?sign=mock-edge');
+    expect(out.dash.video[0].backupUrl).toEqual([edge]);
+  });
+
+  it('保留普通端口、非标准路径和相似域名的原样行为', async () => {
+    const official = 'https://upos-sz-mirrorcos.bilivideo.com:4483/upgcxcode/1/2/sample.m4s?sign=port';
+    const prefixed = 'https://upos-sz-mirrorcos.bilivideo.com/v1/resource/upgcxcode/1/2/sample.m4s?sign=keep';
+    const body = JSON.stringify({ dash: { video: [{ baseUrl: prefixed, backupUrl: [] }] } });
+    const out = JSON.parse(await (await install(body).window.fetch(api)).text());
+    expect(out.dash.video[0].baseUrl).toBe('https://' + host + '/v1/resource/upgcxcode/1/2/sample.m4s?sign=keep');
+
+    for (const candidate of [official,
+      'https://notedge.mountaintoys.cn:4483/upgcxcode/1/2/sample.m4s',
+      'https://edge.mountaintoys.cn.evil.test/upgcxcode/1/2/sample.m4s']) {
+      const unchanged = JSON.stringify({ durl: [{ url: candidate }] });
+      expect(await (await install(unchanged).window.fetch(api)).text()).toBe(unchanged);
+    }
+  });
+
+  it('mcdn 优先使用 edge 备份，纯 mcdn 流保持原样', async () => {
+    const edge = 'https://example.edge.mountaintoys.cn:4483/upgcxcode/1/2/sample.m4s?sign=edge';
+    const mcdn = 'https://example.mcdn.bilivideo.cn:8082/v1/resource/upgcxcode/1/2/sample.m4s?sign=mcdn';
+    const body = JSON.stringify({ dash: { video: [
+      { baseUrl: mcdn, backupUrl: [edge] },
+      { base_url: mcdn, backup_url: [] },
+    ] } });
+    const out = JSON.parse(await (await install(body).window.fetch(api)).text());
+    expect(out.dash.video[0].baseUrl).toBe('https://' + host + '/upgcxcode/1/2/sample.m4s?sign=edge');
+    expect(out.dash.video[0].backupUrl).toEqual([mcdn, edge]);
+    expect(out.dash.video[1].base_url).toBe(mcdn);
+  });
+
   it('检查请求协议、主机、凭据、完整路径，以及设置中的目标节点', async () => {
     const { window } = install();
     for (const url of [api.replace('https:', 'http:'), api.replace('.com/', '.com.example/'), api + '-other',
