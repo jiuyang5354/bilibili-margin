@@ -2,7 +2,8 @@
  * Glass drawer container (Watch Later): native port of the 21st "Drawer" spring slide-out + fling-to-close header;
  * created by shell.ts / watch.ts / space-hooks.ts, animation and gesture parameters in the block comment below.
  */
-import { removeWatchLater, watchLater, type LaterItem } from '../api/search';
+import type { LaterItem } from '../api/search';
+import { changeLater, readLater } from './later-btn';
 import { toast } from './controls';
 import { onPersonalDispose } from '../api/account';
 import { fmtAgo, fmtDuration, h, icon, ICONS } from '../dom';
@@ -133,7 +134,7 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
             if (button.disabled) return;
             button.disabled = true;
             row.classList.add('out');
-            const ok = await removeWatchLater(it.aid).catch(() => false);
+            const ok = (await changeLater(it.bvid, it.aid, true)).ok;
             if (signal.aborted) return;
             if (ok) {
               generation++;
@@ -160,7 +161,7 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
       body.replaceChildren(...Array.from({ length: 5 }, () => h('div', { class: 'dw-item sk' }, h('span', { class: 'dw-cover' }), h('span', { class: 'dw-meta' }, h('span', { class: 'line' }), h('span', { class: 'line short' })))));
     }
     try {
-      const list = await watchLater();
+      const list = await readLater(true);
       if (current !== generation) return;
       raw = list; render(raw);
     } catch {

@@ -172,21 +172,33 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
   const queueNotice = h('span', {role:'status',class:'lv-queue-notice'});
   const queuePanel = h('div',{class:'fv-custom-panel lv-queue-panel'},mode,nextButton,addButton,tracks);
   const queueMenu = h('details',{class:'fv-custom lv-queue'},queueCount,queuePanel);
-  const topLayerQueue = typeof queuePanel.showPopover === 'function';
-  if (topLayerQueue) queuePanel.setAttribute('popover', 'manual');
-  function positionQueue() {
-    if (!queueMenu.open || !topLayerQueue) return;
-    const anchor = queueCount.getBoundingClientRect();
-    queuePanel.style.left = Math.max(8, Math.min(innerWidth - queuePanel.offsetWidth - 8, anchor.right - queuePanel.offsetWidth)) + 'px';
-    queuePanel.style.top = (anchor.bottom + 6) + 'px';
-  }
-  queueMenu.addEventListener('toggle', () => {
-    if (topLayerQueue) {
-      if (queueMenu.open && opened) queuePanel.showPopover(); else queuePanel.hidePopover();
+  // The native video stays outside our shadow root and paints above it.
+  const menus = [queueMenu, toolsMenu];
+  const topLayer = typeof queuePanel.showPopover === 'function';
+  function positionMenus() {
+    if (!topLayer) return;
+    for (const menu of menus) {
+      if (!menu.open) continue;
+      const anchor = menu.querySelector('summary')!.getBoundingClientRect();
+      const panel = menu.querySelector<HTMLElement>('.fv-custom-panel')!;
+      const width = panel.offsetWidth;
+      panel.style.left = Math.max(8, Math.min(innerWidth - width - 8, anchor.right - width)) + 'px';
+      panel.style.top = (anchor.bottom + 6) + 'px';
+      panel.style.maxHeight = Math.max(0, innerHeight - anchor.bottom - 14) + 'px';
     }
-    positionQueue();
-    applyPresentation();
-  });
+  }
+  for (const menu of menus) {
+    const panel = menu.querySelector<HTMLElement>('.fv-custom-panel')!;
+    if (topLayer) panel.setAttribute('popover', 'manual');
+    menu.addEventListener('toggle', () => {
+      if (menu.open) for (const other of menus) if (other !== menu) other.open = false;
+      if (topLayer && panel.isConnected) {
+        if (menu.open && opened) panel.showPopover();
+        else panel.hidePopover();
+        positionMenus();
+      } else if (opened) applyPresentation();
+    });
+  }
   dock.append(queueNotice);
   app.append(artwork,h('header',{class:'fv-head'},h('div',{class:'fv-brand'},'映间',h('small',{},'聆听')),tabs,h('div',{class:'fv-tools'},queueMenu,toolsMenu,theme.el,back)),
     h('main',{class:'fv-main'},h('div',{class:'fv-scene'},h('section',{class:'fv-left','aria-label':'当前作品'},stage,h('div',{class:'fv-meta'},h('div',{class:'fv-info'},title,author,retryCover),spectrumPanel)),lyricsPanel),
@@ -355,7 +367,7 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     setStyle(document.documentElement,'overflow','hidden');
     setStyle(frame,'position','fixed');setStyle(frame,'z-index','2147483100');setStyle(frame,'margin','0');setStyle(frame,'max-width','none');setStyle(frame,'min-width','0');setStyle(frame,'max-height','none');setStyle(frame,'min-height','0');setStyle(frame,'transform','none');setStyle(frame,'box-sizing','border-box');setStyle(frame,'border-radius','18px');setStyle(frame,'overflow','hidden');setStyle(frame,'clip-path','inset(0 round 18px)');
   }
-  function layout(){layoutFrame=0;positionQueue();if(lyricOptions.open)positionOptions();if(!opened||!frame||document.fullscreenElement||extra&&!picking)return;const target=picking?selectionStage:view==='listen'&&sourceKind==='original'?original:stage;const box=target.getBoundingClientRect();setStyle(frame,'left',`${box.left}px`);setStyle(frame,'top',`${box.top}px`);setStyle(frame,'width',`${box.width}px`);setStyle(frame,'height',`${box.height}px`);const dock=app.querySelector('.fv-dock')!.getBoundingClientRect();setStyle(frame,'clip-path',picking?'inset(0 round 18px)':`inset(${Math.max(0,76-box.top)}px 0 ${Math.max(0,box.bottom-dock.top+12)}px 0 round 18px)`);}
+  function layout(){layoutFrame=0;positionMenus();if(lyricOptions.open)positionOptions();if(!opened||!frame||document.fullscreenElement||extra&&!picking)return;const target=picking?selectionStage:view==='listen'&&sourceKind==='original'?original:stage;const box=target.getBoundingClientRect();setStyle(frame,'left',`${box.left}px`);setStyle(frame,'top',`${box.top}px`);setStyle(frame,'width',`${box.width}px`);setStyle(frame,'height',`${box.height}px`);const dock=app.querySelector('.fv-dock')!.getBoundingClientRect();setStyle(frame,'clip-path',picking?'inset(0 round 18px)':`inset(${Math.max(0,76-box.top)}px 0 ${Math.max(0,box.bottom-dock.top+12)}px 0 round 18px)`);}
   function scheduleLayout(){if(!layoutFrame&&opened)layoutFrame=requestAnimationFrame(layout);}
   function onFullscreen(){
     if(!opened||!frame)return;
@@ -487,7 +499,7 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     original.hidden=sourceKind!=='original';adjust.hidden=resetCrop.hidden=sourceKind!=='original';
     if(sourceKind==='original'){lyricWindow.hidden=emptyLyrics.hidden=offsetLabel.hidden=true;app.classList.add('lv-has-lyrics');}
     if(!frame||!video){scheduleLayout();return;}
-    if (queueMenu.open && !topLayerQueue) setStyle(frame,'pointer-events','none',viewStyles);
+    if (!topLayer && menus.some(menu => menu.open)) setStyle(frame,'visibility','hidden',viewStyles);
     if(view==='listen'||picking){
       if(view==='listen' && !picking && !composeDm) setStyle(frame,'pointer-events','none',viewStyles);
       for(const el of frame.querySelectorAll<HTMLElement>('.bpx-player-control-wrap,.bpx-player-control-bottom,.native-caption'))setStyle(el,'display','none',viewStyles);
@@ -672,6 +684,7 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{if(opened)sync();});document.addEventListener('margin:motion',()=>{if(opened)sync();});
   document.addEventListener('pointerdown',event=>{
     if(!opened)return;
+    if (toolsMenu.open && !event.composedPath().includes(toolsMenu)) toolsMenu.open = false;
     if(lyricOptions.open&&!event.composedPath().includes(lyricOptions))lyricOptions.open=false;
     if(spectrumWanted&&context?.state==='suspended')void context.resume().catch(()=>{});
   },true);

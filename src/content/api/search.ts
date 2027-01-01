@@ -64,7 +64,7 @@ export const searchUrl = (q: string) => `https://search.bilibili.com/all?keyword
 export interface LaterItem { aid: BiliId; bvid: string; title: string; cover: string; duration: number; progress: number; author: string; mid: BiliId; addAt: number }
 /** 稍后再看列表；未登录返回 null */
 export async function watchLater(): Promise<LaterItem[] | null> {
-  const r = await fetch('https://api.bilibili.com/x/v2/history/toview', { credentials: 'include' });
+  const r = await fetch('https://api.bilibili.com/x/v2/history/toview', { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(10000) });
   const b = await readJson(r);
   if (b.code === -101) return null;
   if (b.code !== 0) throw new Error(b.message || `code ${b.code}`);

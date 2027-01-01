@@ -718,6 +718,7 @@ try {
       assert.equal(pending.length, 2);
       if (action === 'auto') await page.locator('.sheet-layer .city-auto').click();
       else await input.fill(action === 'clear' ? '' : '新城市');
+      assert.equal(await options.count(), 0, action + ' clears earlier suggestions immediately');
       pending.forEach(resolve => resolve({ results: [{ ...shandong, name: '过期城市' }] }));
       await page.waitForTimeout(80);
       assert.equal(await options.filter({ hasText: '过期城市' }).count(), 0);

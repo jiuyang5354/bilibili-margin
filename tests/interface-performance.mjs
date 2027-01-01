@@ -126,8 +126,8 @@ try {
   await firstCard.locator('.card-later[data-state="ok"]').waitFor({ state: 'attached' });
   await page.locator('#margin-root .tab[data-tab="rcmd"]').click();
   await page.locator('#margin-root .tab[data-tab="popular"]').click();
-  await page.waitForFunction(() => !document.getElementById('margin-root').shadowRoot.querySelector('main .grid .card-later[data-state="ok"]'));
-  results.push({ name: 'completed watch-later actions refresh on returning to a cached tab', passed: true });
+  assert.equal(await firstCard.locator('.card-later').getAttribute('aria-pressed'), 'true');
+  results.push({ name: 'confirmed watch-later actions persist on returning to a cached tab', passed: true });
   const settings = page.getByRole('dialog', { name: '设置', exact: true });
   await page.locator('#margin-root .top [aria-label="设置"]').click();
   const search = settings.getByRole('searchbox', { name: '搜索设置' });

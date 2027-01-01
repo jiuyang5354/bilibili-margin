@@ -28,6 +28,8 @@ html.margin-has-bg.margin-skin body { background: transparent !important; }
 /* ── 通用：原生顶栏全部换成 MARGIN 顶栏，内容让出 72px ── */
 /* 播放和搜索页的迷你栏可能脱离首屏容器重新挂载。 */
 html:is(.margin-watch, .margin-search) :is(#bili-header-container, .bili-header, .bili-header__bar),
+html:is(.margin-watch, .margin-search):has(> #margin-watch-top)
+  :is(#biliMainHeader, .international-header, #internationalHeader, .mini-header, .z-top-container, .bili-header-m),
 html.margin-page #biliMainHeader, html.margin-page #bili-header-container, html.margin-page .bili-header,
 html.margin-page .international-header, html.margin-page #internationalHeader, html.margin-page .mini-header,
 html.margin-page .z-top-container, html.margin-page .bili-header-m { display: none !important; }

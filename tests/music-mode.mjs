@@ -329,6 +329,24 @@ try {
   assert(await page.locator('.bili-danmaku-x-dm').isVisible());
   assert(frame.width > 1000 && frame.height > 400);
   await page.screenshot({ path: join(out, 'video-view.png'), animations: 'disabled' });
+  const viewport = page.viewportSize();
+  const tools = panel.locator('.fv-tools .fv-custom:not(.lv-queue)');
+  const samples = [];
+  for (const [width, height] of [[1366,768],[1280,600],[1280,420],[1024,720],[1920,1080]]) {
+    await page.setViewportSize({ width, height });
+    await tools.locator('summary').click();
+    await page.waitForTimeout(200);
+    const accessible = await tools.locator('select').evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(el.getRootNode().elementFromPoint(r.left + 8, r.bottom - 6));
+    });
+    const spectrum = await panel.locator('.fv-spectrum-card').boundingBox();
+    const dock = await panel.locator('.fv-dock').boundingBox();
+    samples.push({ width, height, accessible, gap: dock.y - spectrum.y - spectrum.height });
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize(viewport);
+  assert(samples.every(s => s.accessible && s.gap >= 8), JSON.stringify(samples));
   results.push('desktop video view fills the main stage with the original video and native danmaku');
   await panel.getByRole('tab', { name: '歌词视图', exact: true }).click();
   await panel.locator('.lv-cover:not([hidden])').waitFor();

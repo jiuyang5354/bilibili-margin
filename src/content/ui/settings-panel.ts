@@ -159,6 +159,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     cityAuto.hidden = !loc?.manual;
   };
   cityAuto.addEventListener('click', async () => {
+    cityPicker.cancel();
     try { await clearLoc(); paintCity(); say('天气改回按 IP 粗定位'); }
     catch { say('天气位置保存失败，请重试'); }
   });

@@ -11,11 +11,11 @@ mkdirSync(out, { recursive: true });
 const checks = [], snapshots = [];
 const selected = process.env.ISSUE_CASE;
 
-async function checkCardControls(card, charged = false) {
+async function checkCardControls(card, charged = false, alreadyAdded = false) {
   await card.hover();
   const later = card.locator('.card-later');
-  assert.equal(await later.getAttribute('aria-pressed'), 'false');
-  await later.click();
+  assert.equal(await later.getAttribute('aria-pressed'), String(alreadyAdded));
+  if (!alreadyAdded) await later.click();
   await card.locator('.card-later[data-state="ok"]').waitFor();
   assert.equal(await later.getAttribute('aria-pressed'), 'true');
   const selectors = ['.card-play', '.card-later', '.dur', ...(charged ? ['.tag-charge'] : [])];
@@ -50,9 +50,16 @@ for (const app of [true, false]) {
     let privateSpace = false, completeReads = 0, releaseReads = 0, releaseStatus = 200;
     let chargedFeed = false;
     const folderReads = [];
-    await installMocks(context, address => {
+    const later = new Set();
+    await installMocks(context, (address, req) => {
       const u = new URL(address);
-      if (chargedFeed && u.pathname === '/x/v2/history/toview/add') return { code: 0, data: null };
+      if (chargedFeed && u.pathname === '/x/v2/history/toview/add') {
+        later.add(new URLSearchParams(req.postData()).get('bvid'));
+        return { code: 0, data: null };
+      }
+      if (chargedFeed && u.pathname === '/x/v2/history/toview') {
+        return { code: 0, data: { list: [...later].map(bvid => ({ bvid })) } };
+      }
       if (chargedFeed && u.pathname.endsWith('/web-dynamic/v1/feed/all')) {
         const body = apiBody(address);
         body.data.items[0].basic = { is_only_fans: true };
@@ -98,6 +105,7 @@ for (const app of [true, false]) {
       chargedFeed = true;
       try {
         for (const theme of ['dark', 'light']) {
+          later.clear();
           await store({ ...saved, theme, filters: {}, homeHide: [], favDirect: true });
           await page.goto('https://www.bilibili.com/');
           const home = page.locator('.home-grid .card:not(.sk)').first();
@@ -105,14 +113,17 @@ for (const app of [true, false]) {
           await page.locator('.top [aria-label="收藏"]').click();
           const favorites = page.getByRole('dialog', { name: '收藏夹', exact: true });
           const fav = favorites.locator('.fav-grid .card:not(.sk)').first();
-          await checkCardControls(fav);
+          assert.equal(await fav.locator('.cover').getAttribute('href'), await home.locator('.cover').getAttribute('href'));
+          await checkCardControls(fav, false, true);
           await fav.locator('.cover').click({ button: 'right' });
           await page.getByRole('menuitem', { name: '在当前窗口播放', exact: true }).click();
           await page.locator('.vm-layer[data-state="open"] .vm-ctrl-close').click();
           assert.equal(await favorites.isVisible(), true);
           assert.equal(await fav.locator('.cover').evaluate(el => el.getRootNode().activeElement === el), true);
+          later.clear();
           await page.goto('https://space.bilibili.com/2/video');
           await checkCardControls(page.locator('.tk-space .grid .card:has(.tag-charge)').first(), true);
+          later.clear();
           await page.goto('https://t.bilibili.com/');
           await checkCardControls(page.locator('.fd-list .dy-media:has(.tag-charge)').first(), true);
           checks.push(`252 ${theme}: play, checked watch-later, duration and charge markers fit; favorites context menu retains drawer focus`);

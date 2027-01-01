@@ -35,6 +35,8 @@ try {
         document.body.insertAdjacentHTML('afterbegin', `<div id="late-bars">
           <div class="bili-header bili-header--mini">mini</div>
           <div class="bili-header__bar">menu</div>
+          <div class="international-header">legacy</div><div class="mini-header">fixed</div>
+          <div id="biliMainHeader">remounted</div>
           <div class="custom-navbar" role="navigation"><div class="custom-navbar-items" role="list">extra</div></div></div>`);
       }, y);
       assert.equal(await page.locator('#late-bars > :visible').count(), 0, url + ' at ' + y);
