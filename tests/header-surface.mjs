@@ -185,6 +185,18 @@ try {
     }
   }
   console.log('PASS fixed-size liquid lens: square and round map pixels; clamped radius reuses original URL');
+  const checkSearchSpace = async width => {
+    const layout = await page.locator('#margin-watch-top .top').evaluate(el => {
+      const box = s => el.querySelector(s).getBoundingClientRect();
+      return { input: box('.search input').width, gap: box('.acts').left - box('.search').right };
+    });
+    assert(layout.input >= 64 && layout.gap >= 6, 'search squeezed at ' + width + ' ' + JSON.stringify(layout));
+  };
+  await page.goto('https://www.bilibili.com/video/BV1mdxN68E7F/', { waitUntil:'domcontentloaded' });
+  for (const width of [1024, 900, 768]) {
+    await page.setViewportSize({width, height:768});
+    await checkSearchSpace(width);
+  }
   await sw.evaluate(async () => {
     const key = 'margin:settings', old = (await chrome.storage.local.get(key))[key];
     await chrome.storage.local.set({[key]:{...old,headLabels:true}});
@@ -214,9 +226,10 @@ try {
   assert.equal(await pins.locator('a').nth(1).getAttribute('href'), 'https://www.bilibili.com/guochuang/');
   await page.reload();
   await pins.locator('a').nth(2).waitFor();
-  for (const width of [1920, 1440, 1320, 1024]) {
+  for (const width of [1920, 1440, 1320, 1024, 900, 768]) {
     await page.setViewportSize({width, height:960});
     assert.equal(await pins.isVisible(), width >= 1320);
+    if (width <= 1024) await checkSearchSpace(width);
     assert(await page.locator('#margin-watch-top .top').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'header overflow at ' + width);
   }
   assert(await page.locator('#margin-watch-top .et-btn[aria-label="分区"]').isVisible());

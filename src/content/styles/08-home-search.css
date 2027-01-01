@@ -126,6 +126,20 @@
 @media (max-width: 1279px) {
   .top { grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; }
 }
+/* Keep a usable input beside the listening and account controls on small desktops. */
+@media (min-width: 561px) and (max-width: 1150px) {
+  .app.wt:not([data-kind="search"]) .top:not(:has(.et-labels)) {
+    grid-template-columns: auto minmax(144px, 1fr) minmax(0, max-content);
+    padding-inline: 16px;
+    gap: 10px;
+  }
+  .app.wt .top .acts { min-width: 0; max-width: 100%; gap: 6px; }
+  .app.wt .top .et { min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+  .app.wt .top .search { min-width: 144px; }
+  .app.wt .top .search kbd { display: none; }
+  .app.wt .top .search-ph { right: 12px; }
+  .app.wt .top .upload { flex: none; white-space: nowrap; }
+}
 @media (max-width: 560px) {
   .app .top { gap: 6px; padding-inline: 10px; display: flex; align-items: center; }
   .app .top.no-search:not(.hs-away) > .search { display: none; }

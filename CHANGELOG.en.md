@@ -20,7 +20,7 @@ Entries are grouped according to [Keep a Changelog](https://keepachangelog.com/e
 
 ### Fixed
 
-- Keep a newly opened context menu visible when the card has just scrolled into view.
+- Keep a newly opened context menu visible when the card has just scrolled into view. Reserve space for the player header search field in smaller windows.
 - Duplicate native headers on playback and search pages and floating progress position after fullscreen exit. (#351, #360)
 - Listening menus hidden behind video, spectrum overlap on short screens, identification of separate parts and playback state after failed track changes. (#381, #369)
 - History filters across pages, pagination after filtering, gaps after moving or removing favorites and missing background and listening activity. (#369, #375)
