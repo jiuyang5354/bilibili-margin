@@ -17,6 +17,7 @@ export function createCityPicker(onPick: (place: Place) => void | Promise<void>)
     clearTimeout(timer);
     sequence++;
     list.hidden = true;
+    list.replaceChildren();
   };
   const search = async () => {
     cancel();

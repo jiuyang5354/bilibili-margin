@@ -46,7 +46,21 @@ export function createContextMenu(): ContextMenu {
     outsideEvents = new AbortController();
     const { signal } = outsideEvents;
     addEventListener('pointerdown', e => { if (!e.composedPath().includes(el)) close(); }, { capture: true, signal });
-    addEventListener('scroll', close, { capture: true, passive: true, signal });
+    // A pending scroll from bringing the card into view may arrive after show().
+    // Dismiss only when the viewport or anchor actually moves, not on menu scroll.
+    const originX = window.scrollX, originY = window.scrollY;
+    const anchor = trigger?.getBoundingClientRect();
+    const onScroll = (event: Event) => {
+      if (event.composedPath().includes(el)) return;
+      if (window.scrollX !== originX || window.scrollY !== originY) return close();
+      if (!trigger || !anchor) return close();
+      const rect = trigger.getBoundingClientRect();
+      if (!trigger.isConnected || rect.left !== anchor.left || rect.top !== anchor.top) close();
+    };
+    const scrollOpts = { capture: true, passive: true, signal };
+    addEventListener('scroll', onScroll, scrollOpts);
+    const root = trigger?.getRootNode();
+    if (root instanceof ShadowRoot) root.addEventListener('scroll', onScroll, scrollOpts);
     addEventListener('resize', close, { passive: true, signal });
     addEventListener('blur', close, { signal });
     addEventListener('pagehide', close, { signal });

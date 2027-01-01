@@ -16,9 +16,12 @@ const context = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir()
   viewport: { width: 1440, height: 900 }, locale: 'zh-CN',
 });
 try {
-  await installMocks(context);
+  const queue = new Set();
+  await installMocks(context, url => url.endsWith('/history/toview')
+    ? { code: 0, data: { list: [...queue].map(bvid => ({ bvid })) } } : undefined);
   await context.addCookies([{ name: 'bili_jct', value: 'test-token', domain: '.bilibili.com', path: '/' }]);
   await context.route('**/x/v2/history/toview/add', async route => {
+    if (!rejectLater) queue.add(new URLSearchParams(route.request().postData()).get('bvid'));
     laterRequests.push(new URLSearchParams(route.request().postData()).get('bvid'));
     await new Promise(resolve => setTimeout(resolve, 100));
     await route.fulfill({ contentType: 'application/json', headers: {
@@ -71,6 +74,7 @@ try {
       await button.click();
       await button.and(page.getByRole('button', { name: '取消稍后再看', exact: true, pressed: true })).waitFor();
     });
+    queue.clear();
     await page.keyboard.press('Escape'); await page.mouse.move(5, 850);
     await check(`drop-search-${name}`, async () => {
       const text = '评论中的关键词';

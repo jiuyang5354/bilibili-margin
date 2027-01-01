@@ -3,7 +3,7 @@
  * fully reusing Bilibili's native player (account checks, captions and danmaku all intact); injected CSS shows only the player area;
  * polls until the main video is ready before playing (8s timeout; revision guards against stale loads overwriting newer requests). Esc closes it; removing the iframe releases all media resources.
  */
-import { findPrimaryVideo } from '../modal-media';
+import { findPrimaryVideo, LISTENING_CHANGE, LISTENING_FRAME_MARK } from '../modal-media';
 import { parseVideoUrl, videoUrl, type VideoPosition } from '../../shared/video-modal';
 
 // Keep the site's player, account checks, captions and danmaku together. Only
@@ -59,6 +59,8 @@ export class ListeningPlayer {
             this.frame = frame;
             this.item = item;
             this.pending = null;
+            frame.setAttribute(LISTENING_FRAME_MARK, '');
+            document.dispatchEvent(new Event(LISTENING_CHANGE));
             return true;
           }
         }
@@ -71,11 +73,18 @@ export class ListeningPlayer {
     }
   }
 
-  close() {
+  cancelPending() {
     this.revision++;
-    this.frame?.remove();
     this.pending?.remove();
-    this.frame = this.pending = null;
+    this.pending = null;
+  }
+
+  close() {
+    this.cancelPending();
+    const previous = this.frame;
+    previous?.remove();
+    this.frame = null;
     this.item = null;
+    if (previous) document.dispatchEvent(new Event(LISTENING_CHANGE));
   }
 }

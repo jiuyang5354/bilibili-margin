@@ -222,8 +222,6 @@ export class MarginApp {
   /** 复用最近两轮常见长度的列表，限制引用数，长时间翻页时可以回收旧节点。 */
   private cardFor(v: Video, index: number): HTMLElement {
     let card = this.cardCache.get(v);
-    // 完成后的操作按钮按原来的重画语义恢复，避免在其他页面移除稍后再看后不能重新加入。
-    if (card?.querySelector('.card-later[data-state="ok"]')) card = undefined;
     if (card) { this.cardCache.delete(v); refreshCardFollow(card); }
     else card = videoCard(v, index, this.cardOpts());
     this.cardCache.set(v, card);

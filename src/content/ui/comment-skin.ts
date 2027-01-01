@@ -34,6 +34,10 @@ const SKINS: Record<string, string> = {
     :host-context(.margin-watch-hd-active) :is(button, bili-text-button, #reply) { white-space: nowrap; flex-shrink: 0; }
     :host-context(.margin-watch-hd-active) #pubdate { flex: 1 0 100%; min-width: 0; white-space: nowrap; flex-wrap: nowrap; gap: 4px; align-items: center; }
     :host-context(.margin-watch-hd-active) [data-margin-location-label] { overflow: hidden; text-overflow: ellipsis; }
+    /* Native actions are direct shadow children. Older layouts also have an inner row. */
+    :host([data-margin-hd-actions]) { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; }
+    :host([data-margin-hd-actions]) > :is(#like,#dislike,#reply) { margin-inline:0 !important; flex:none; }
+    :host([data-margin-hd-actions]) > #pubdate { flex-wrap:wrap; white-space:normal; }
     :host([data-margin-hd-actions]), :host([data-margin-hd-actions]) :has(> :is(#reply,#more,#pubdate)) {
       box-sizing:border-box; max-width:100% !important; min-width:0 !important; height:auto !important;
     }
@@ -100,6 +104,9 @@ const SKINS: Record<string, string> = {
 
 const done = new WeakSet<ShadowRoot>();
 const watched = new WeakSet<ShadowRoot>();
+// attachShadow itself does not emit childList mutations. Revisit only unresolved hosts.
+const waiting = new Map<WeakRef<Element>, number>();
+const queued = new WeakSet<Element>();
 let extra: Record<string, string> = {};
 const sheets = new Map<string, CSSStyleSheet>();
 const detailFrames = new Set<HTMLIFrameElement>();
@@ -150,23 +157,37 @@ function bindDetailPopup(el: Element): void {
   }
 }
 
+// A recycled row can change its reply data without changing its DOM.
+const visibleActions = new Set<Element>();
+let locationObserver: IntersectionObserver | undefined;
+function syncLocation(el: Element, sr: ShadowRoot): void {
+  el.dispatchEvent(new Event('margin:read-comment-location', { bubbles: true, composed: true }));
+  const text = el.getAttribute('data-margin-location') || '';
+  const date = sr.querySelector('#pubdate');
+  let label = sr.querySelector<HTMLElement>('[data-margin-location-label]');
+  if (!text || !date) label?.remove();
+  else {
+    if (!label) { label = document.createElement('span'); label.setAttribute('data-margin-location-label', ''); date.append(label); }
+    if (label.textContent !== text) label.textContent = text;
+  }
+}
+
 function skinElement(el: Element, depth: number): void {
   bindDetailPopup(el);
   const sr = el.shadowRoot;
-  if (!sr) return;
+  if (!sr) {
+    if (el.localName.startsWith('bili-') && !queued.has(el)) {
+      queued.add(el);
+      waiting.set(new WeakRef(el), depth);
+    }
+    return;
+  }
   const tag = el.tagName.toLowerCase();
   if (tag === 'bili-comment-box') sr.querySelectorAll<HTMLButtonElement>('#pub button').forEach(decorateSendButton);
   if (tag === 'bili-comment-action-buttons-renderer') {
     el.toggleAttribute('data-margin-hd-actions', document.documentElement.classList.contains('margin-watch-hd-active'));
-    el.dispatchEvent(new Event('margin:read-comment-location', { bubbles: true, composed: true }));
-    const text = el.getAttribute('data-margin-location') || '';
-    const date = sr.querySelector('#pubdate');
-    let label = sr.querySelector<HTMLElement>('[data-margin-location-label]');
-    if (!text || !date) label?.remove();
-    else {
-      if (!label) { label = document.createElement('span'); label.setAttribute('data-margin-location-label', ''); date.append(label); }
-      if (label.textContent !== text) label.textContent = text;
-    }
+    if (!done.has(sr)) locationObserver?.observe(el);
+    syncLocation(el, sr);
   }
   if (tag === 'bili-comment-replies-renderer') watchReplies(sr);
   if (!done.has(sr)) {
@@ -185,6 +206,10 @@ function skinElement(el: Element, depth: number): void {
     // 只扫描新插入的子树；定时补扫仍负责发现已有节点迟延挂载的 shadow root。
     observeChild((records) => {
       if (disposed()) return;
+      if (tag === 'bili-comment-action-buttons-renderer' && records.some(r =>
+        r.target === sr || (r.target instanceof Element && r.target.id === 'pubdate'))) {
+        syncLocation(el, sr);
+      }
       if (tag === 'bili-comment-box') sr.querySelectorAll<HTMLButtonElement>('#pub button').forEach(decorateSendButton);
       for (const record of records) {
         for (const node of record.addedNodes) {
@@ -211,13 +236,41 @@ export function skinComments(more: Record<string, string> = {}): void {
   const rootObservers = new Set<MutationObserver>();
   enterToSend(signal);
   extra = more;
+  locationObserver = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!signal.aborted && isIntersecting && target.isConnected && target.shadowRoot) {
+        visibleActions.add(target);
+        syncLocation(target, target.shadowRoot);
+      } else visibleActions.delete(target);
+    }
+  }, { rootMargin: '320px 0px' });
   loadSettings().then((st) => { if (!signal.aborted) { treeOn = st.replyTree; run(); } }).catch(() => {});
   const stopSettings = onSettingsChange((st) => { if (st.replyTree !== treeOn) { treeOn = st.replyTree; retreeAll(); } });
   let observed: Element | null = null;
   let updateFrame = 0;
-  const run = () => {
+  let hd = false;
+  const run = (moved = false) => {
     if (signal.aborted) return;
-    document.querySelectorAll('bili-comments, bili-comments-popup').forEach(bc => skin(bc));
+    const nextHd = document.documentElement.classList.contains('margin-watch-hd-active');
+    document.querySelectorAll('bili-comments, bili-comments-popup').forEach(bc => {
+      if (moved || nextHd !== hd || !bc.shadowRoot || !done.has(bc.shadowRoot)) skin(bc);
+      else bindDetailPopup(bc);
+    });
+    if (!moved && hd === nextHd) {
+      for (const el of visibleActions) {
+        if (el.isConnected && el.shadowRoot) syncLocation(el, el.shadowRoot);
+        else visibleActions.delete(el);
+      }
+    }
+    hd = nextHd;
+    for (const [ref, depth] of waiting) {
+      const el = ref.deref();
+      if (el?.isConnected && !el.shadowRoot) continue;
+      waiting.delete(ref);
+      if (!el) continue;
+      queued.delete(el);
+      if (el.isConnected && el.shadowRoot && !done.has(el.shadowRoot)) skinElement(el, depth);
+    }
     for (const ref of children) if (!ref.deref()) children.delete(ref);
     treeOld();
     const container = document.querySelector('#commentapp, #margin-hd-comments-slot > #comment, .comment-container');
@@ -252,7 +305,7 @@ export function skinComments(more: Record<string, string> = {}): void {
     if (n <= 5 || n % 5 === 0) run();
     if (n >= 90) stop();
   });
-  document.addEventListener('margin:hd-comments', run, { signal });
+  document.addEventListener('margin:hd-comments', () => run(true), { signal });
   let pending = 0;
   const afterScroll = () => {
     clearTimeout(pending);
@@ -268,7 +321,8 @@ export function skinComments(more: Record<string, string> = {}): void {
     stopSettings(); stop();
     clearTimeout(pending); cancelAnimationFrame(updateFrame);
     for (const ref of children) ref.deref()?.disconnect();
-    children.clear();
+    children.clear(); waiting.clear();
+    locationObserver?.disconnect(); visibleActions.clear();
     portals.disconnect(); appearance.disconnect();
     for (const mo of rootObservers) mo.disconnect();
     rootObservers.clear(); detailFrames.clear(); treeRoots.clear(); treeLists.clear();

@@ -288,14 +288,22 @@ ${[['like', '3.3万'], ['coin', '2656'], ['favorite', '1.8万'], ['forward', '17
 
 /** 给 BrowserContext 装上离线路由 */
 export async function installMocks(ctx, override) {
+  const addedLater = new Set();
   await ctx.route(/^https?:\/\//, async (route) => {
     const req = route.request();
     const u = req.url();
     const origin = req.headers().origin || 'https://www.bilibili.com';
-    const overrideBody = await override?.(u);
+    const overrideBody = await override?.(u, req);
+    if (!overrideBody && u.endsWith('/history/toview/add')) {
+      addedLater.add(new URLSearchParams(req.postData()).get('bvid'));
+    }
     const body = overrideBody ?? (new URL(u).pathname === '/x/vote/do_vote'
       ? castVoteBody(req.postData(), u)
       : apiBody(u));
+    if (!overrideBody && u.endsWith('/history/toview') && addedLater.size) {
+      body.data.list.push(...[...addedLater].map(bvid => ({ bvid })));
+      body.data.count = body.data.list.length;
+    }
     if (body) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' }, body: JSON.stringify(body) });
     const type = req.resourceType();
     if (type === 'document' && /\.bilibili\.com\//.test(u)) return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: stubHtml(u) });

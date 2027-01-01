@@ -68,6 +68,35 @@ try {
         comments.append(actions);
       }
     });
+    // Native Lit renders these as direct shadow children, with no inner wrapper.
+    await page.evaluate(() => {
+      const root = document.querySelector('bili-comments').shadowRoot;
+      for (const width of [296, 194, 155]) {
+        const el = document.createElement('bili-comment-action-buttons-renderer');
+        el.style.width = width + 'px';
+        el.className = 'native-row';
+        const sr = el.attachShadow({ mode:'open' });
+        sr.innerHTML = '<style>:host{display:flex;align-items:center;font-size:13px}:host > *:not(:first-child){margin-left:20px}button{display:inline-flex;height:24px;padding:0}#more{margin-left:auto;width:24px}</style>' +
+          '<div id="pubdate">2026-12-16 00:26 IP属地：山东</div><div id="like"><button>赞<span id="count">1286</span></button></div><div id="dislike"><button>踩</button></div><div id="reply"><button>回复</button></div><div id="more">…</div>';
+        root.append(el);
+      }
+    });
+    await page.locator('.native-row[data-margin-hd-actions]').first().waitFor();
+    for (const row of await page.locator('.native-row').all()) {
+      const bounds = await row.boundingBox();
+      for (const item of await row.locator('#like button, #count, #dislike, #reply, #more').all()) {
+        const rect = await item.boundingBox();
+        assert(rect && rect.width && rect.x >= bounds.x - 1 && rect.x + rect.width <= bounds.x + bounds.width + 1, JSON.stringify({bounds, rect}));
+      }
+    }
+    // Switching HD off and back on must update already mounted action rows.
+    for (const enabled of [false, true]) {
+      await page.evaluate(active => {
+        document.documentElement.classList.toggle('margin-watch-hd-active', active);
+        document.dispatchEvent(new Event('margin:hd-comments'));
+      }, enabled);
+      assert.equal(await page.locator('.native-row[data-margin-hd-actions]').count(), enabled ? 3 : 0);
+    }
     const actions = page.locator('bili-comment-action-buttons-renderer');
     await actions.nth(0).getByRole('button',{name:'回复'}).click();
     assert.equal(await page.locator('body').getAttribute('data-login'),'771');

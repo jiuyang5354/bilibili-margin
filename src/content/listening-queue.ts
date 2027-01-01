@@ -43,15 +43,22 @@ export async function addCurrentTrack(): Promise<string> {
   return editQueue(item).catch(() => '保存聆听列表失败');
 }
 
-export function nextTrack(queue: VideoPosition[], current: string, mode: QueueMode, heard: Set<string>) {
+// Storage keeps one row per BV, but playback must distinguish its individual parts.
+type Track = Pick<VideoPosition, 'bvid' | 'p'>;
+export const trackKey = (item: Track) => `${item.bvid}:${item.p}`;
+
+export function nextTrack(queue: VideoPosition[], current: Track, mode: QueueMode, heard: Set<string>) {
   if (!queue.length) return;
-  const index = queue.findIndex(item => item.bvid === current);
-  if (mode !== 'shuffle') return queue[(index + 1) % queue.length];
-  heard.add(current);
-  let choices = queue.filter(item => !heard.has(item.bvid));
+  const key = trackKey(current);
+  if (mode !== 'shuffle') {
+    const index = queue.findIndex(item => trackKey(item) === key);
+    return queue[(index + 1) % queue.length];
+  }
+  heard.add(key);
+  let choices = queue.filter(item => !heard.has(trackKey(item)));
   if (!choices.length) {
     heard.clear();
-    choices = queue.filter(item => item.bvid !== current);
+    choices = queue.filter(item => trackKey(item) !== key);
   }
   return choices[Math.floor(Math.random() * choices.length)] || queue[0];
 }

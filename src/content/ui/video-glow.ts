@@ -18,6 +18,13 @@ export function attachVideoGlow(video: HTMLVideoElement, player: HTMLElement): (
       clear();
       return;
     }
+    if (video.paused) {
+      if (!player.hasAttribute('data-margin-glow')) return;
+      // Keep the transition mounted while the last sampled frame fades out.
+      player.style.setProperty('--margin-glow', 'none');
+      timer = window.setTimeout(clear, 380);
+      return;
+    }
     try {
       ctx.drawImage(video, 0, 0, 12, 8);
       const pixels = ctx.getImageData(0, 0, 12, 8).data;
@@ -35,7 +42,7 @@ export function attachVideoGlow(video: HTMLVideoElement, player: HTMLElement): (
         '-24px 0 70px -12px ' + edge(0, 12, 8), '24px 0 70px -12px ' + edge(11, 12, 8),
       ].join(','));
       player.setAttribute('data-margin-glow', '');
-      if (!video.paused) timer = window.setTimeout(sample, 200);
+      timer = window.setTimeout(sample, 200);
     } catch {
       blocked = true;
       clear();

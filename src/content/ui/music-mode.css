@@ -12,8 +12,8 @@
   z-index: 2147483000;
   display: block;
 }
-.lv-queue-panel[popover] { position:fixed; margin:0; inset:auto; }
-.lv-queue-panel[popover]:not(:popover-open) { display:none; }
+.fv-custom-panel[popover] { position:fixed; margin:0; inset:auto; overflow:auto; overscroll-behavior:contain; }
+.fv-custom-panel[popover]:not(:popover-open) { display:none; }
 
 :host([hidden]) { display: none; }
 
@@ -899,19 +899,24 @@ button svg { pointer-events: none; flex-shrink: 0; }
 /* ── 视频视图：完整舞台 + 紧凑玻璃元数据/频谱条 ── */
 .fv-app[data-view=video] .fv-main {
   width: min(1600px, calc(100% - 112px));
-  padding: 6px 0 128px;
+  padding: 6px 0 124px;
+  height: calc(100dvh - 76px);
+  min-height: 0;
 }
-.fv-app[data-view=video] .fv-scene { flex: 0 0 auto; }
+.fv-app[data-view=video] .fv-scene { display:flex; flex-direction:column; flex:0 1 auto; min-height:0; }
+.fv-app[data-view=video] .fv-left { min-height:0; }
 .fv-app[data-view=video] .fv-stage {
-  min-height: 200px;
+  min-height: 0;
+  flex: 0 1 auto;
   aspect-ratio: auto;
   background: #111;
-  height: min(calc(100dvh - 312px), calc((100vw - 112px) * .5625));
+  height: min(900px, calc((100vw - 112px) * .5625));
 }
 .fv-app[data-view=video] .lv-cover,
 .fv-app[data-view=video] .lv-cover-note,
 .fv-app[data-view=video] .lv-lyrics { display: none; }
 .fv-app[data-view=video] .fv-meta {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1059,6 +1064,8 @@ button svg { pointer-events: none; flex-shrink: 0; }
 }
 @media (max-height: 760px) {
   .fv-head { height: 68px; }
+  .fv-app[data-view=video] .fv-main { height:calc(100dvh - 68px); padding-bottom:112px; }
+  .fv-app[data-view=video] .fv-meta { margin-top:10px; }
   .fv-main { min-height: calc(100dvh - 68px); padding-top: 8px; padding-bottom: 116px; }
   .fv-app[data-view=listen] .fv-stage { max-height: 240px; }
   .fv-app[data-view=listen] .fv-meta { margin-top: 14px; gap: 12px; }

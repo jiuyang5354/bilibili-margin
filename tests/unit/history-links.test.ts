@@ -5,6 +5,24 @@ import { getJSON } from '../../src/content/api/http';
 vi.mock('../../src/content/api/http', async (importOriginal) => ({ ...await importOriginal<object>(), getJSON: vi.fn(), postForm: vi.fn()  }));
 beforeEach(() => vi.mocked(getJSON).mockReset());
 
+describe('按分类搜索历史记录', () => {
+  const list = ['archive', 'live', 'article', 'article-list'].map((business, oid) => ({ history: { business, oid: oid + 1 } }));
+  it.each([
+    ['live', ['live']], ['article', ['article', 'article-list']], ['archive', ['archive']],
+    ['all', ['archive', 'live', 'article', 'article-list']],
+  ] as const)('传递 %s，过滤混合返回并保留页码', async (kind, expected) => {
+    vi.mocked(getJSON).mockResolvedValue({ list, has_more: true });
+    const result = await historySearch('测试', 2, kind);
+    expect(getJSON).toHaveBeenCalledWith('/x/web-interface/history/search', { keyword: '测试', pn: 2, business: kind });
+    expect(result.list.map(item => item.kind)).toEqual(expected);
+    expect(result.more).toBe(true);
+  });
+  it('本页没有目标分类时保留下一页', async () => {
+    vi.mocked(getJSON).mockResolvedValue({ list: [list[0]], has_more: true });
+    expect(await historySearch('测试', 1, 'live')).toEqual({ list: [], more: true });
+  });
+});
+
 describe('历史记录的视频定位', () => {
   it.each(['list', 'search'])('%s 保留历史中的分 P 页码', async entry => {
     vi.mocked(getJSON).mockResolvedValue({ list: [{ history: { business: 'archive', bvid: 'BV1test', oid: 10, page: 4 } }] });

@@ -4,10 +4,10 @@
  * activation and strength selection, and the renderer handles recovery after device loss.
  */
 import { loadSettings, saveSettings, type Settings } from '../../shared/settings';
+import { formatShortcut, isShortcutRecording, matchesShortcut, type ShortcutMap } from '../../shared/shortcuts';
 
 type Strength = Settings['hdrStrength'];
 const peaks: Record<Strength, number> = { soft: 1.45, standard: 1.85, vivid: 2.30 };
-const label = 'SDR 转 HDR 增强 (Alt+H)';
 
 const shader = /* wgsl */ `
 struct Params {
@@ -206,19 +206,22 @@ export class WatchHdrController {
   private lifetime = new AbortController();
   private suspended = false;
   private feedbackUntil = 0;
+  private hideButton: boolean;
   private button?: HTMLButtonElement;
   private video: HTMLVideoElement | null = null;
+  private shortcuts: ShortcutMap;
   private playback = new WatchHdrPlayback(() => {
     if (performance.now() < this.feedbackUntil) this.showMode();
   });
 
   constructor(settings: Settings, private tip: (text: string) => void) {
+    this.hideButton = settings.hideHdrButton;
     this.enabled = settings.hdrEnhance;
     this.strength = settings.hdrStrength;
+    this.shortcuts = settings.shortcuts;
     const { signal } = this.lifetime;
     document.addEventListener('keydown', event => {
-      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat || event.isComposing
-        || event.key.toLowerCase() !== 'h') return;
+      if (isShortcutRecording() || event.repeat || event.isComposing || !matchesShortcut(event, this.shortcuts.hdrToggle)) return;
       const target = event.composedPath()[0];
       if (target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'))) return;
       event.preventDefault();
@@ -237,9 +240,15 @@ export class WatchHdrController {
   }
 
   update(settings: Settings): void {
+    this.hideButton = settings.hideHdrButton;
     if (!this.saving) this.enabled = settings.hdrEnhance;
     const changedStrength = this.strength !== settings.hdrStrength;
     this.strength = settings.hdrStrength;
+    this.shortcuts = settings.shortcuts;
+    if (this.button) {
+      this.button.title = this.label;
+      this.button.setAttribute('aria-label', this.label);
+    }
     this.sync(this.video);
     if (changedStrength) this.refreshFrame();
   }
@@ -268,25 +277,33 @@ export class WatchHdrController {
     } finally { this.saving = false; }
   }
 
+  private get label(): string {
+    return `SDR 转 HDR 增强 (${formatShortcut(this.shortcuts.hdrToggle)})`;
+  }
+
   sync(video: HTMLVideoElement | null): void {
     if (this.lifetime.signal.aborted) return;
     const player = video?.closest('.bpx-player-container') ?? document.querySelector('.bpx-player-container');
     // Wait until Bilibili has claimed the server-rendered controls and video wrapper.
     const container = player?.closest('[data-server-rendered]') ? null : player;
     const controls = container?.querySelector('.bpx-player-control-bottom-right');
-    if (controls) {
+    if (controls && !this.hideButton) {
       if (!this.button) {
         const button = this.button = document.createElement('button');
         button.type = 'button';
         button.className = 'bpx-player-ctrl-btn m-hdr-btn';
-        button.title = label;
-        button.setAttribute('aria-label', label);
+        button.title = this.label;
+        button.setAttribute('aria-label', this.label);
         const pill = document.createElement('span');
         pill.textContent = 'HDR';
         button.append(pill);
         button.addEventListener('click', event => { event.stopPropagation(); void this.toggle(); });
       }
-      const before = controls.querySelector(':scope > .bpx-player-ctrl-wide') ?? controls.querySelector(':scope > .bpx-player-ctrl-web');
+      // Keep HDR before speed. Both controllers resync independently, and moving
+      // a focused button with insertBefore would drop keyboard focus.
+      const before = controls.querySelector(':scope > .m-speed-btn')
+        ?? controls.querySelector(':scope > .bpx-player-ctrl-wide')
+        ?? controls.querySelector(':scope > .bpx-player-ctrl-web');
       if (this.button.parentElement !== controls || (before && this.button.nextElementSibling !== before)) controls.insertBefore(this.button, before);
       if (this.button.getAttribute('aria-pressed') !== String(this.enabled)) this.button.setAttribute('aria-pressed', String(this.enabled));
     } else this.button?.remove();

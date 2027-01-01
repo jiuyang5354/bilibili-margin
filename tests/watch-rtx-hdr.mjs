@@ -131,6 +131,17 @@ try {
   };
   await expectOff();
   assert.equal(await button.count(), 1);
+  await page.locator('#margin-watch-top .top [aria-label="设置"]').click();
+  const sheet = page.locator('#margin-watch-top .sheet[aria-label="设置"]');
+  await sheet.getByRole('tab', { name: '播放页', exact: true }).click();
+  const hideButton = sheet.getByRole('switch', { name: '隐藏播放器 HDR 按钮' });
+  assert.equal(await hideButton.getAttribute('aria-checked'), 'false');
+  await hideButton.click();
+  await button.waitFor({ state: 'detached', timeout: 5000 });
+  await hideButton.click();
+  await page.keyboard.press('Escape');
+  await button.waitFor({ state: 'attached', timeout: 5000 });
+  assert.equal(await button.count(), 1);
   assert.equal(await button.getAttribute('aria-label'), 'SDR 转 HDR 增强 (Alt+H)');
   await button.click();
   await expectOn();

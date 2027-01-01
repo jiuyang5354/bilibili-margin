@@ -31,7 +31,7 @@ try {
     if (u.pathname.endsWith('/history/toview/del')) { counts.remove++; return new Promise(resolve => setTimeout(() => resolve({ code: deleteFails ? -1 : 0 }), 250)); }
     if (u.pathname.endsWith('/history/toview')) {
       counts.later++; const sample = apiBody(url).data.list[0];
-      return { code: 0, data: { list: Array.from({ length: 25 }, (_, i) => ({ ...sample, aid: i + 1, title: `稍后视频 ${i + 1}`, bvid: `BV${String(i + 1).padStart(10, '0')}` })) } };
+      return { code: 0, data: { list: Array.from({ length: 25 }, (_, i) => ({ ...sample, aid: i + 1, title: `稍后视频 ${i + 1}`, bvid: `BV${String(i + 1).padStart(10, '0')}` })).slice(deleteFails ? 0 : 1) } };
     }
     return null;
   });

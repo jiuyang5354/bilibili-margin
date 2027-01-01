@@ -7,7 +7,7 @@ import deckStyle from './records/binding.css?raw'
 import {icon as localIcon} from './records/icons.js'
 import {appendMarkup} from '../dom'
 import { findPrimaryVideo } from '../modal-media';
-import { addCurrentTrack, editQueue, nextTrack, queueKey, readQueue, type QueueMode } from '../listening-queue';
+import { addCurrentTrack, editQueue, nextTrack, queueKey, readQueue, trackKey, type QueueMode } from '../listening-queue';
 import { parseVideoUrl, type VideoPosition } from '../../shared/video-modal';
 import { ListeningPlayer } from './listening-player';
 import { listeningLayout } from './music-layout';
@@ -172,21 +172,33 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
   const queueNotice = h('span', {role:'status',class:'lv-queue-notice'});
   const queuePanel = h('div',{class:'fv-custom-panel lv-queue-panel'},mode,nextButton,addButton,tracks);
   const queueMenu = h('details',{class:'fv-custom lv-queue'},queueCount,queuePanel);
-  const topLayerQueue = typeof queuePanel.showPopover === 'function';
-  if (topLayerQueue) queuePanel.setAttribute('popover', 'manual');
-  function positionQueue() {
-    if (!queueMenu.open || !topLayerQueue) return;
-    const anchor = queueCount.getBoundingClientRect();
-    queuePanel.style.left = Math.max(8, Math.min(innerWidth - queuePanel.offsetWidth - 8, anchor.right - queuePanel.offsetWidth)) + 'px';
-    queuePanel.style.top = (anchor.bottom + 6) + 'px';
-  }
-  queueMenu.addEventListener('toggle', () => {
-    if (topLayerQueue) {
-      if (queueMenu.open && opened) queuePanel.showPopover(); else queuePanel.hidePopover();
+  // The native video stays outside our shadow root and paints above it.
+  const menus = [queueMenu, toolsMenu];
+  const topLayer = typeof queuePanel.showPopover === 'function';
+  function positionMenus() {
+    if (!topLayer) return;
+    for (const menu of menus) {
+      if (!menu.open) continue;
+      const anchor = menu.querySelector('summary')!.getBoundingClientRect();
+      const panel = menu.querySelector<HTMLElement>('.fv-custom-panel')!;
+      const width = panel.offsetWidth;
+      panel.style.left = Math.max(8, Math.min(innerWidth - width - 8, anchor.right - width)) + 'px';
+      panel.style.top = (anchor.bottom + 6) + 'px';
+      panel.style.maxHeight = Math.max(0, innerHeight - anchor.bottom - 14) + 'px';
     }
-    positionQueue();
-    applyPresentation();
-  });
+  }
+  for (const menu of menus) {
+    const panel = menu.querySelector<HTMLElement>('.fv-custom-panel')!;
+    if (topLayer) panel.setAttribute('popover', 'manual');
+    menu.addEventListener('toggle', () => {
+      if (menu.open) for (const other of menus) if (other !== menu) other.open = false;
+      if (topLayer && panel.isConnected) {
+        if (menu.open && opened) panel.showPopover();
+        else panel.hidePopover();
+        positionMenus();
+      } else if (opened) applyPresentation();
+    });
+  }
   dock.append(queueNotice);
   app.append(artwork,h('header',{class:'fv-head'},h('div',{class:'fv-brand'},'映间',h('small',{},'聆听')),tabs,h('div',{class:'fv-tools'},queueMenu,toolsMenu,theme.el,back)),
     h('main',{class:'fv-main'},h('div',{class:'fv-scene'},h('section',{class:'fv-left','aria-label':'当前作品'},stage,h('div',{class:'fv-meta'},h('div',{class:'fv-info'},title,author,retryCover),spectrumPanel)),lyricsPanel),
@@ -230,11 +242,14 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
   const mediaDocument = () => queuedPlayer.frame?.contentDocument || document;
   const currentId = () => queuedPlayer.item?.bvid || parseVideoUrl(location.href)?.bvid || '';
   const currentPage=()=>parseVideoUrl(mediaDocument().URL)?.p||queuedPlayer.item?.p||1
+  const currentTrack = () => ({ bvid: currentId(), p: currentPage() });
   const heard = new Set<string>();
   let switchId = 0;
   let originalPlayback: { video: HTMLVideoElement; playing: boolean } | null = null;
+  let pendingPlayback: { video: HTMLVideoElement; playing: boolean } | null = null;
   let queueEvents: AbortController | null = null;
   let queue: VideoPosition[] = [];
+  let markedTrack = '';
   let loopOwner: Capturable | null = null;
   function syncQueueLoop() {
     if (loopOwner && (!queue.length || loopOwner !== video)) {
@@ -249,11 +264,12 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
   function refreshQueue() {
     queue = readQueue();
     syncQueueLoop();
+    markedTrack = trackKey(currentTrack());
     queueCount.textContent = '列表 · ' + queue.length;
     tracks.replaceChildren(...queue.map(item => {
       const select = button(item.title || item.bvid);
       select.textContent = item.title || item.bvid;
-      select.setAttribute('aria-current', String(item.bvid === currentId()&&item.p===currentPage()));
+      select.setAttribute('aria-current', String(trackKey(item) === markedTrack));
       select.onclick = () => void switchTrack(item);
       const remove = button('移除 ' + select.textContent);
       remove.textContent = '移除';
@@ -263,20 +279,47 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     repeat.hidden = queue.length > 0;
     studio?.syncTracks()
   }
+  function forgetPendingPlayback() {
+    pendingPlayback?.video.removeEventListener('play', cancelSwitchOnPlay);
+    pendingPlayback = null;
+  }
+  function cancelSwitchOnPlay() {
+    if (!pendingPlayback || pendingPlayback.video.paused) return;
+    // The user resumed the old player before the new one took over.
+    ++switchId;
+    queuedPlayer.cancelPending();
+    forgetPendingPlayback();
+    if (!queuedPlayer.frame) originalPlayback = null;
+    queueNotice.textContent = '';
+  }
   async function switchTrack(item: VideoPosition) {
     const own = ++switchId;
-    if (!originalPlayback && video && !queuedPlayer.frame) originalPlayback = {video, playing: !video.paused};
-    const previous = video, resume=previous&&!previous.paused;
+    const previous = video;
+    // Multiple selections can all refer to the same programmatically paused player.
+    if (previous !== pendingPlayback?.video) {
+      forgetPendingPlayback();
+      if (previous) {
+        pendingPlayback = { video: previous, playing: !previous.paused };
+        previous.addEventListener('play', cancelSwitchOnPlay);
+        if (!queuedPlayer.frame) originalPlayback = pendingPlayback;
+      }
+    }
     previous?.pause();
     queueNotice.textContent = '正在加载 ' + (item.title || item.bvid);
     try {
       if (!await queuedPlayer.load(item, previous?.volume ?? 1, previous?.muted ?? false, close) || own !== switchId) return;
+      forgetPendingPlayback();
+      if (previous && !previous.paused) previous.pause();
       bind();
-      refreshQueue();
       queueNotice.textContent = '';
     } catch {
-      if(own===switchId&&resume&&previous===video)void previous.play().catch(()=>{})
-      if (own === switchId) queueNotice.textContent = '无法播放 ' + (item.title || item.bvid) + '，可重试或选择其他歌曲';
+      if (own !== switchId) return;
+      // A failed first switch returns control to the page. Exiting must respect later pauses.
+      const restore = pendingPlayback?.playing;
+      forgetPendingPlayback();
+      if (!queuedPlayer.frame) originalPlayback = null;
+      if (restore && previous && previous === video) void previous.play().catch(() => {});
+      queueNotice.textContent = '无法播放 ' + (item.title || item.bvid) + '，可重试或选择其他歌曲';
     }
   }
   function advance(auto: boolean) {
@@ -285,11 +328,12 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
       void video.play().catch(() => { queueNotice.textContent = '请点击播放重试'; });
       return;
     }
-    if (queue.length === 1 && currentId() === queue[0].bvid && auto) {
+    const current = currentTrack();
+    if (auto && queue.length === 1 && trackKey(current) === trackKey(queue[0])) {
       queueNotice.textContent = '列表只有一首，播放完毕';
       return;
     }
-    const next = nextTrack(queue, currentId(), mode.value as QueueMode, heard);
+    const next = nextTrack(queue, current, mode.value as QueueMode, heard);
     if (next) void switchTrack(next);
   }
   function onEnded(event: Event) {
@@ -323,7 +367,7 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     setStyle(document.documentElement,'overflow','hidden');
     setStyle(frame,'position','fixed');setStyle(frame,'z-index','2147483100');setStyle(frame,'margin','0');setStyle(frame,'max-width','none');setStyle(frame,'min-width','0');setStyle(frame,'max-height','none');setStyle(frame,'min-height','0');setStyle(frame,'transform','none');setStyle(frame,'box-sizing','border-box');setStyle(frame,'border-radius','18px');setStyle(frame,'overflow','hidden');setStyle(frame,'clip-path','inset(0 round 18px)');
   }
-  function layout(){layoutFrame=0;positionQueue();if(lyricOptions.open)positionOptions();if(!opened||!frame||document.fullscreenElement||extra&&!picking)return;const target=picking?selectionStage:view==='listen'&&sourceKind==='original'?original:stage;const box=target.getBoundingClientRect();setStyle(frame,'left',`${box.left}px`);setStyle(frame,'top',`${box.top}px`);setStyle(frame,'width',`${box.width}px`);setStyle(frame,'height',`${box.height}px`);const dock=app.querySelector('.fv-dock')!.getBoundingClientRect();setStyle(frame,'clip-path',picking?'inset(0 round 18px)':`inset(${Math.max(0,76-box.top)}px 0 ${Math.max(0,box.bottom-dock.top+12)}px 0 round 18px)`);}
+  function layout(){layoutFrame=0;positionMenus();if(lyricOptions.open)positionOptions();if(!opened||!frame||document.fullscreenElement||extra&&!picking)return;const target=picking?selectionStage:view==='listen'&&sourceKind==='original'?original:stage;const box=target.getBoundingClientRect();setStyle(frame,'left',`${box.left}px`);setStyle(frame,'top',`${box.top}px`);setStyle(frame,'width',`${box.width}px`);setStyle(frame,'height',`${box.height}px`);const dock=app.querySelector('.fv-dock')!.getBoundingClientRect();setStyle(frame,'clip-path',picking?'inset(0 round 18px)':`inset(${Math.max(0,76-box.top)}px 0 ${Math.max(0,box.bottom-dock.top+12)}px 0 round 18px)`);}
   function scheduleLayout(){if(!layoutFrame&&opened)layoutFrame=requestAnimationFrame(layout);}
   function onFullscreen(){
     if(!opened||!frame)return;
@@ -455,7 +499,7 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     original.hidden=sourceKind!=='original';adjust.hidden=resetCrop.hidden=sourceKind!=='original';
     if(sourceKind==='original'){lyricWindow.hidden=emptyLyrics.hidden=offsetLabel.hidden=true;app.classList.add('lv-has-lyrics');}
     if(!frame||!video){scheduleLayout();return;}
-    if (queueMenu.open && !topLayerQueue) setStyle(frame,'pointer-events','none',viewStyles);
+    if (!topLayer && menus.some(menu => menu.open)) setStyle(frame,'visibility','hidden',viewStyles);
     if(view==='listen'||picking){
       if(view==='listen' && !picking && !composeDm) setStyle(frame,'pointer-events','none',viewStyles);
       for(const el of frame.querySelectorAll<HTMLElement>('.bpx-player-control-wrap,.bpx-player-control-bottom,.native-caption'))setStyle(el,'display','none',viewStyles);
@@ -552,6 +596,7 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     if(videoChanged){restoreStyles(viewStyles);mediaRevision++;mediaEvents?.abort();stopSpectrum();video=nextVideo;mediaEvents=new AbortController();if(video){video.ownerDocument.addEventListener('ended',onEnded,{capture:true,signal:mediaEvents.signal});for(const event of ['timeupdate','play','playing','canplay','pause','volumechange','ratechange','durationchange','loadedmetadata','seeking','emptied'])video.addEventListener(event,()=>{if(event==='emptied')stopSpectrum();sync();if(['play','playing','canplay'].includes(event)||(event==='volumechange'&&!video!.muted&&!video!.paused))void startSpectrum();if(['canplay','loadedmetadata'].includes(event)&&sourceKind==='captions'&&!lyrics.length)readCaptions();},{signal:mediaEvents.signal});video.textTracks?.addEventListener('change',()=>{if(sourceKind==='captions'&&!lyrics.length)readCaptions();},{signal:mediaEvents.signal});for(const track of video.querySelectorAll('track'))track.addEventListener('load',()=>{if(sourceKind==='captions')readCaptions();},{signal:mediaEvents.signal});}void startSpectrum();}
     const nextTitle=mediaDocument().querySelector('.video-title')?.textContent?.trim()||'当前视频',nextAuthor=mediaDocument().querySelector('.up-name, .up-info-container .name')?.textContent?.trim()||metadataAuthor||'B 站原生播放器';if(title.textContent!==nextTitle){title.textContent=nextTitle;title.title=nextTitle;}if(author.textContent!==nextAuthor)author.textContent=nextAuthor;play.disabled=!video;
     const key=contentKey();
+    if ((frameChanged || key !== metadataKey) && markedTrack !== trackKey(currentTrack())) refreshQueue();
     if(key!==metadataKey){metadataKey=key;mediaRevision++;if(picking)finishCrop(false);cancelCover();coverTried.clear();metadataCover=metadataAuthor='';author.textContent=mediaDocument().querySelector('.up-name, .up-info-container .name')?.textContent?.trim()||'B 站原生播放器';coverReady=false;cover.hidden=true;artwork.hidden=true;artwork.removeAttribute('src');coverNote.hidden=false;retryCover.hidden=true;coverNote.textContent='正在读取视频封面';imported=[];importedStatic=[];importedName='';crop={x:0,y:0,w:1,h:1};readCaptions();void requestMetadata();}
     else if(frameChanged||videoChanged){if(sourceKind==='captions')readCaptions();applyPresentation();}
     syncQueueLoop();
@@ -564,6 +609,7 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     if(document.hidden)releaseStudio()
     else releaseTimer=window.setTimeout(releaseStudio,15000)
     ++switchId;
+    forgetPendingPlayback();
     queueEvents?.abort();
     queueMenu.open = false;
     queue = [];
@@ -638,6 +684,7 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{if(opened)sync();});document.addEventListener('margin:motion',()=>{if(opened)sync();});
   document.addEventListener('pointerdown',event=>{
     if(!opened)return;
+    if (toolsMenu.open && !event.composedPath().includes(toolsMenu)) toolsMenu.open = false;
     if(lyricOptions.open&&!event.composedPath().includes(lyricOptions))lyricOptions.open=false;
     if(spectrumWanted&&context?.state==='suspended')void context.resume().catch(()=>{});
   },true);

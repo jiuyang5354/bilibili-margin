@@ -1,5 +1,5 @@
 /* B 站足迹热力图（首页卡片） */
-.fp-card { position: relative; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 36px; align-items: center; margin-top: 24px; padding: 24px 28px 20px; border-radius: 24px;
+.fp-card { position: relative; display: grid; grid-template-columns: minmax(min-content, 240px) minmax(0, 1fr); gap: 36px; align-items: center; margin-top: 24px; padding: 24px 28px 20px; border-radius: 24px;
   /* 21st「Glass Calendar」：bg-black/20 + backdrop-blur-xl + border-white/10 + rounded-3xl + shadow-2xl */
   background: rgb(255 255 255 / .38); border: 1px solid rgb(255 255 255 / .55);
   backdrop-filter: blur(24px) saturate(1.4); box-shadow: 0 25px 50px -12px rgb(0 0 0 / .18); }
@@ -110,7 +110,7 @@
 .fp-card[data-sync-state="read-error"] .fp-brief-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; flex-basis: 100%; font-size: 12px; color: var(--muted); }
 
 /* 21st「Glass Calendar」：年 / 月分段切换 + 月视图日期条 */
-.fp-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.fp-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .fp-card .fp-top .eyebrow { margin-bottom: 0; }
 .fp-seg { display: inline-flex; padding: 4px; gap: 4px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .fp-seg-b { height: 24px; padding: 0 16px; border-radius: 6px; font: 600 12px/1 var(--sans); color: var(--muted); transition: color .2s var(--ease-out), background-color .2s var(--ease-out), transform .12s var(--ease-out); }
@@ -119,8 +119,8 @@
 .fp-seg-b[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--ring), var(--sh-xs); }
 .app[data-theme="dark"] .fp-seg-b[aria-pressed="true"] { background: rgb(255 255 255 / .90); color: var(--canvas); font-weight: 600; box-shadow: 0 2px 6px -1px rgb(0 0 0 / .24); }
 .fp-month { min-width: 0; }
-.fp-mhead { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
-.fp-mname { display: flex; align-items: baseline; gap: 12px; margin: 0; }
+.fp-mhead { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.fp-mname { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; margin: 0; }
 .fp-mname .en { font: 400 44px/1 var(--display); letter-spacing: -.01em; animation: fp-in .3s cubic-bezier(.2, .7, .2, 1); }
 .fp-mname small { font: 500 12px/1 var(--sans); color: var(--muted); }
 @keyframes fp-in { from { opacity: 0; transform: translateY(-10px); } }
@@ -193,11 +193,12 @@
 }
 .fp-card[data-view="month"] .fp-foot { padding-top: 16px; margin-top: 16px; border-top: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); }
 .fp-tip small { opacity: .7; }
-@media (min-width: 1280px) and (max-width: 1439px) { .dash > .fp-card { grid-template-columns: 196px minmax(0, 1fr); gap: 24px; padding-inline: 24px; } }
-@media (max-width: 1100px) { .fp-card { grid-template-columns: 1fr; gap: 20px; } .fp-stats { grid-template-columns: repeat(4, auto); justify-content: start; gap: 12px 28px; } }
+@media (min-width: 1280px) and (max-width: 1439px) { .dash > .fp-card { gap: 24px; padding-inline: 24px; } }
+@media (max-width: 1100px) { .fp-card { grid-template-columns: 1fr; gap: 20px; } .fp-stats { display: flex; flex-wrap: wrap; justify-content: start; gap: 12px 28px; } }
 @media (max-width: 560px) {
   .fp-card { padding: 16px; gap: 16px; }
-  .fp-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+  .fp-stats { gap: 10px 16px; }
+  .fp-stat { flex: 1 0 calc(50% - 8px); }
   .fp-mname .en { font-size: 32px; }
   .fp-strip { margin: 0 -16px -6px; padding: 4px 24px 10px 16px; }
 }

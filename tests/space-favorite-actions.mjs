@@ -28,7 +28,7 @@ try {
     }
     if (p.includes('/fav/resource/list')) {
       const response = apiBody(url);
-      response.data.medias = response.data.medias.slice(0, 2).map((v, i) => ({ ...v, id: 1000 + i }));
+      response.data.medias = response.data.medias.slice(0, 2).map((v, i) => ({ ...v, duration: i ? 600 : 59, id: 1000 + i }));
       return response;
     }
   });
@@ -48,6 +48,18 @@ try {
   await page.screenshot({ path: join(out, 'grid.png') });
   assert.equal(await cards.first().locator('.fav-video-actions button').count(), 3, 'own space favorites must expose existing management actions');
   assert.equal(folderRequests.filter(url => new URL(url).searchParams.get('pn') === '2').length, 0, 'target folders are not eagerly loaded');
+  const header = page.locator('#margin-root .sp-collection-head');
+  await header.getByRole('button',{name:'时长',exact:true}).click();
+  await header.getByLabel('最短时长（分钟）').fill('10');
+  assert.equal(await cards.first().isVisible(), false);
+  assert(await cards.nth(1).isVisible());
+  await header.getByLabel('最长时长（分钟）').fill('9');
+  assert(await header.getByText('最短不能大于最长').isVisible());
+  await header.getByLabel('最长时长（分钟）').fill('10');
+  await header.screenshot({path:join(out,'duration.png')});
+  await header.getByRole('button',{name:'清除'}).click();
+  assert(await cards.first().isVisible());
+  assert.equal(posts.length,0);
   const card = cards.first();
   await card.getByRole('button', { name: '复制到…', exact: true }).click();
   const select = card.getByRole('combobox', { name: '目标收藏夹' });

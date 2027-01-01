@@ -175,7 +175,9 @@ export function createStudio(app,filters,api){
   }else{records=[current];source='queue';focus=0}
   if(records.length===1){
    if(source==='chapters')records.push(...parts.filter(p=>p.p!==info.p))
-   records.push(...api.queue().filter(q=>q.bvid!==info.bvid))
+   // A different queued part can still be played before the directory arrives.
+   records.push(...api.queue().filter(q=>q.bvid!==info.bvid||
+     (q.p!==info.p&&!records.some(row=>row.bvid===q.bvid&&row.p===q.p))))
   }
   const ch=chapters[chapter]
   const label=parts.length>1?'P'+num(info.p):''

@@ -329,6 +329,24 @@ try {
   assert(await page.locator('.bili-danmaku-x-dm').isVisible());
   assert(frame.width > 1000 && frame.height > 400);
   await page.screenshot({ path: join(out, 'video-view.png'), animations: 'disabled' });
+  const viewport = page.viewportSize();
+  const tools = panel.locator('.fv-tools .fv-custom:not(.lv-queue)');
+  const samples = [];
+  for (const [width, height] of [[1366,768],[1280,600],[1280,420],[1024,720],[1920,1080]]) {
+    await page.setViewportSize({ width, height });
+    await tools.locator('summary').click();
+    await page.waitForTimeout(200);
+    const accessible = await tools.locator('select').evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(el.getRootNode().elementFromPoint(r.left + 8, r.bottom - 6));
+    });
+    const spectrum = await panel.locator('.fv-spectrum-card').boundingBox();
+    const dock = await panel.locator('.fv-dock').boundingBox();
+    samples.push({ width, height, accessible, gap: dock.y - spectrum.y - spectrum.height });
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize(viewport);
+  assert(samples.every(s => s.accessible && s.gap >= 8), JSON.stringify(samples));
   results.push('desktop video view fills the main stage with the original video and native danmaku');
   await panel.getByRole('tab', { name: '歌词视图', exact: true }).click();
   await panel.locator('.lv-cover:not([hidden])').waitFor();
@@ -478,6 +496,72 @@ try {
   assert.equal(await page.locator('iframe[src*="autoplay=0"]').count(),0);
   assert(await page.evaluate(()=>nativeVideo.paused && Math.abs(nativeVideo.currentTime-11)<1 && nativeVideo.muted));
   results.push('cross-tab deduplication, native video/danmaku, volume, mute, seek, list wrap, shuffle, repeat one, single stop, unavailable track and exit restoration');
+  await context.route('**/video/BV1queue0003/**', route => route.fulfill({
+    contentType: 'text/html', body: '<div class="bpx-player-container"><video preload="auto" src="data:video/mp4;base64,AA=="></video></div>',
+  }));
+  await page.evaluate(() => nativeVideo.play());
+  await entry.click(); await lyricsView(); await queueMenu.locator('summary').click();
+  await choose('BV1queue0003');
+  await queueStatus.getByText(/无法播放 BV1queue0003/).waitFor({timeout:22000});
+  await page.waitForFunction(() => !nativeVideo.paused);
+  await panel.locator('.fv-play').click();
+  assert((await media()).paused);
+  await choose('返回普通播放');
+  assert((await media()).paused, 'closing after the first load failed must respect a subsequent pause');
+  results.push('failed first switch releases the restored page player');
+
+  // Keep B pending while C fails. The interrupted switch must preserve A's
+  // initial playback intent, then forget it after this failure.
+  await context.route('**/video/BV1queue0004/**', route => route.fulfill({
+    contentType: 'text/html', body: '<p>等待播放器</p>',
+  }));
+  await page.evaluate(() => localStorage.setItem('margin:listen-queue', JSON.stringify([
+    { bvid: 'BV1queue0001', p: 1, t: 0, title: 'A' },
+    { bvid: 'BV1queue0004', p: 1, t: 0, title: 'B' },
+    { bvid: 'BV1queue0003', p: 1, t: 0, title: 'C' },
+  ])));
+  await entry.click(); await lyricsView(); await queueMenu.locator('summary').click();
+  await choose('A'); await track('BV1queue0001');
+  const activePlayer = page.frameLocator('iframe[data-margin-listening-active]').locator('video');
+  const pendingB = page.locator('iframe[src*="BV1queue0004"]');
+  await choose('B'); await pendingB.waitFor({state:'attached'});
+  assert(await activePlayer.evaluate(v => v.paused));
+  await choose('C'); await queueStatus.getByText(/无法播放 C/).waitFor();
+  await track('BV1queue0001');
+  assert.equal(await page.locator('iframe[src*="autoplay=0"]').count(), 1);
+  await panel.locator('.fv-play').click();
+  await choose('B'); await choose('C'); await queueStatus.getByText(/无法播放 C/).waitFor();
+  assert(await activePlayer.evaluate(v => v.paused), 'a subsequent failed switch must keep a user pause');
+  await choose('B'); await pendingB.waitFor({state:'attached'});
+  await panel.locator('.fv-play').click();
+  await pendingB.waitFor({state:'detached'});
+  await track('BV1queue0001');
+  assert((await media()).paused, 'resuming the queue player must not restart the original video');
+  await choose('返回普通播放');
+  assert((await media()).paused);
+  results.push('rapid queue switches restore A only if previously playing and manual resume cancels the pending player');
+
+  await context.route('**/video/BV1mock00001/?p=2&autoplay=0', route => route.fulfill({
+    contentType: 'text/html', body: '<h1 class="video-title">Part 2</h1><div class="bpx-player-container"><video src="/tone.wav"></video><span class="dm">Part 2</span></div>',
+  }));
+  await page.evaluate(() => localStorage.setItem('margin:listen-queue', JSON.stringify([
+    { bvid: 'BV1mock00001', p: 2, t: 0, title: 'Part 2' },
+  ])));
+  await entry.click();
+  await panel.locator('#room[data-count="2"]').waitFor({state:'attached'});
+  await lyricsView(); await queueMenu.locator('summary').click();
+  await panel.getByLabel('播放模式').selectOption('list');
+  assert.equal(await panel.getByRole('button', {name:'Part 2', exact:true}).getAttribute('aria-current'), 'false');
+  await page.evaluate(() => history.replaceState(null, '', '?p=2'));
+  await panel.locator('.lv-queue-row [aria-current="true"]').waitFor();
+  await page.evaluate(url => history.replaceState(null, '', url), originalUrl);
+  await panel.locator('.lv-queue-row [aria-current="false"]').waitFor();
+  await page.evaluate(async () => { nativeVideo.currentTime = nativeVideo.duration - .2; await nativeVideo.play(); });
+  await track('Part 2');
+  assert.equal(await panel.getByRole('button', {name:'Part 2', exact:true}).getAttribute('aria-current'), 'true');
+  await end(); await queueStatus.getByText('列表只有一首，播放完毕',{exact:true}).waitFor();
+  await choose('返回普通播放');
+  results.push('a single queued P2 plays after the same BV P1 ends, then stops');
   assert.deepEqual(errors, []);
   console.log(`PASS ${results.length} installed listening-mode groups`);
 } finally {

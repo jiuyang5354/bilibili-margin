@@ -167,6 +167,61 @@ try {
   assert.equal(await root.locator('.hi-head .eyebrow span').last().textContent(), '18 条');
   results.push('a stale previous-category response cannot end pagination for the current category');
 
+  const searches = [];
+  await ctx.route('**/x/web-interface/history/search?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const kind = params.get('business'), pn = Number(params.get('pn'));
+    searches.push([kind, pn, params.get('keyword')]);
+    const live = { title: '直播结果', view_at: todayNoon, history: { business: 'live', oid: 601 } };
+    const article = { title: '专栏结果', view_at: todayNoon, history: { business: 'article', oid: 602 } };
+    const skip = kind === 'live' && pn === 1;
+    return json(route, { code: 0, data: { list: skip ? [article] : [article, live], has_more: skip } });
+  });
+  await root.getByRole('radio', { name: '直播', exact: true }).click();
+  await root.locator('.hi-input').fill('结果');
+  await root.locator('.hi-title', { hasText: '直播结果' }).waitFor();
+  assert.deepEqual(await root.locator('.hi-title').allTextContents(), ['直播结果']);
+  assert.equal(await root.locator('.ms-empty').count(), 0);
+  await root.getByRole('radio', { name: '专栏', exact: true }).click();
+  await root.locator('.hi-title', { hasText: '专栏结果' }).waitFor();
+  assert.deepEqual(await root.locator('.hi-title').allTextContents(), ['专栏结果']);
+  assert.deepEqual(searches, [['live', 1, '结果'], ['live', 2, '结果'], ['article', 1, '结果']]);
+  results.push('keyword searches keep the selected category across empty pages and reset pagination on category changes');
+
+  // The first cursor page can be entirely hidden by a local filter. Keep the
+  // sentinel in view throughout so scrolling cannot trigger another request.
+  await worker.evaluate(() => chrome.storage.local.set({
+    'margin:settings': { intro: false, weather: false, footprint: false, bg: { mode: 'off' },
+      filters: { keywords: [], ups: [], minViews: 0, minDuration: 600 } },
+  }));
+  await ctx.unroute('**/x/web-interface/history/cursor?*');
+  const cursors = [];
+  let showFirst;
+  const first = new Promise(resolve => { showFirst = resolve; });
+  await ctx.route('**/x/web-interface/history/cursor?*', async route => {
+    const max = Number(new URL(route.request().url()).searchParams.get('max'));
+    cursors.push(max);
+    if (!max) await first;
+    return json(route, { code: 0, data: max ? {
+      list: [{ ...item(702, 'BV1000000702', '后页长视频', yesterdayNoon), duration: 900 }],
+    } : {
+      list: [item(701, 'BV1000000701', '被屏蔽的短视频', todayNoon)],
+      cursor: { max: 701, view_at: yesterdayNoon, business: 'archive' },
+    } });
+  });
+  await page.goto('https://www.bilibili.com/history', { waitUntil: 'domcontentloaded' });
+  await root.locator('.hi-row.sk').first().waitFor();
+  await page.evaluate(async () => { for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame); });
+  showFirst();
+  await root.locator('.hi-row[data-margin-filtered]').waitFor({ state: 'attached' });
+  const more = root.locator('.hs .status').getByRole('button', { name: '加载更多', exact: true });
+  await more.click({ timeout: 5000 });
+  await root.locator('.hi-title', { hasText: '后页长视频' }).waitFor();
+  assert.deepEqual(await root.locator('.hi-title:visible').allTextContents(), ['后页长视频']);
+  assert.deepEqual(cursors, [0, 701]);
+  assert.equal(await more.count(), 0);
+  results.push('a fully filtered cursor page still offers access to the next page without scrolling');
+
   assert.deepEqual(errors, []);
   results.forEach((r) => console.log('PASS ' + r));
 } finally {

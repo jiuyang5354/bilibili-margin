@@ -10,8 +10,14 @@ const ctx = await chromium.launchPersistentContext('', {
 });
 try {
   const writes = [], lookups = [];
-  let failRemoval = true;
-  await installMocks(ctx, url => {
+  let failRemoval = true, ignoreWrite = false;
+  const queue = new Set();
+  await installMocks(ctx, (url, req) => {
+    if (url.endsWith('/history/toview')) return { code: 0, data: { list: [...queue].map(bvid => ({ bvid })) } };
+    if (url.endsWith('/toview/add')) {
+      if (!ignoreWrite) queue.add(new URLSearchParams(req.postData()).get('bvid'));
+      return { code: 0 };
+    }
     if (url.includes('/feed/rcmd')) {
       const body = apiBody(url);
       body.data.item[0].aid = 1234;
@@ -21,7 +27,10 @@ try {
       lookups.push(new URL(url).searchParams.get('bvid'));
       return { code: 0, data: { aid: 5678 } };
     }
-    if (url.endsWith('/toview/del')) return { code: failRemoval ? -1 : 0 };
+    if (url.endsWith('/toview/del')) {
+      if (!failRemoval) queue.delete(new URLSearchParams(req.postData()).get('aid') === '1234' ? writes[0][1].bvid : writes[4][1].bvid);
+      return { code: failRemoval ? -1 : 0 };
+    }
   });
   ctx.on('request', req => {
     if (req.method() === 'POST' && /\/toview\/(add|del)$/.test(req.url())) {
@@ -52,10 +61,40 @@ try {
   const next = cards.nth(1).locator('.card-later');
   await burst(next);
   await next.and(page.getByRole('button', {name:'取消稍后再看'})).waitFor();
-  await burst(next);
+  const openMenu = async () => {
+    const cover = cards.nth(1).locator('a.cover');
+    await cover.scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await cover.click({ button:'right' });
+  };
+  await openMenu();
+  // A queued scroll notification from before the right click must not close the menu.
+  await page.evaluate(() => document.dispatchEvent(new Event('scroll')));
+  const remove = page.getByRole('menuitem', { name:'移出稍后再看', exact:true });
+  await remove.waitFor();
+  const app = page.locator('#margin-root .app.home');
+  assert.ok(await app.evaluate(el => {
+    const y = el.scrollTop;
+    el.scrollTop += y > 40 ? -32 : 32;
+    return el.scrollTop !== y;
+  }));
+  await remove.waitFor({ state:'hidden', timeout:3000 });
+  await openMenu();
+  await page.evaluate(() => document.dispatchEvent(new Event('scroll')));
+  await remove.click({ timeout:3000 });
   await next.and(page.getByRole('button', {name:'加入稍后再看'})).waitFor();
   assert.deepEqual(lookups,[writes[4][1].bvid]);
   assert.deepEqual(writes[5], ['del',{aid:'5678',csrf:'fixture'}]);
   assert.equal(page.url(),'https://www.bilibili.com/');
-  console.log('PASS add, undo, retry, repeated clicks, re-add, BV-only covers');
+  await page.reload();
+  await first.and(page.getByRole('button',{name:'取消稍后再看'})).waitFor();
+  ignoreWrite = true;
+  await openMenu();
+  await page.getByRole('menuitem', { name:'加入稍后再看', exact:true }).click();
+  await next.and(page.getByRole('button',{name:'队列未确认，请重试'})).waitFor();
+  assert.equal(await next.getAttribute('aria-pressed'),'false');
+  queue.add(writes[4][1].bvid);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await next.and(page.getByRole('button',{name:'取消稍后再看'})).waitFor();
+  console.log('PASS add, undo, retry, repeated clicks, re-add, BV-only, menu, reload, stale ACK and focus sync');
 } finally { await ctx.close(); }

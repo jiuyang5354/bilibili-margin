@@ -364,9 +364,17 @@ export async function followingLive(cancel?: AbortSignal): Promise<LiveUp[]> {
   if (body.code !== 0) throw new Error(body.message || body.msg || '直播列表暂时不可用');
   return (body.data?.rooms ?? body.data?.list ?? []).flatMap((u: any) => {
     const room = positiveId(u.room_id ?? u.roomid);
-    const cover = https(u.cover_from_user || u.keyframe || u.room_cover || u.cover);
+    const cover = liveCover(u);
     return room ? [{ mid: positiveId(u.uid ?? u.mid) ?? 0, name: String(u.uname || ''), face: https(u.face), cover, title: String(u.title || ''), url: `https://live.bilibili.com/${room}` }] : [];
   });
+}
+export function liveCover(room: Record<string, unknown>): string {
+  const face = https(room.face);
+  for (const candidate of [room.cover_from_user, room.user_cover, room.room_cover, room.cover, room.keyframe]) {
+    const url = https(candidate);
+    if (url && url !== face) return url;
+  }
+  return '';
 }
 /** 顶部「最常访问」头像条 + 正在直播 */
 export async function portal(): Promise<{ ups: Up[]; live: LiveUp[]; liveCount: number }> {

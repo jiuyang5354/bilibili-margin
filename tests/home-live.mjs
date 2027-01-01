@@ -13,9 +13,16 @@ const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'm
 });
 let lists = 0, fail = false, delay = 0;
 const previews = [], errors = [];
+const requests = [];
 try {
   await installMocks(ctx, async raw => {
     const url = new URL(raw);
+    if (url.pathname.endsWith('/get_status_info_by_uids')) {
+      requests.push(url.searchParams.getAll('uids[]'));
+      if (requests.length === 2) return { code: 0, data: { 42: { room_id: 100, keyframe: '//i0.hdslb.com/bfs/live/wrong.jpg' } } };
+      if (requests.length > 2) return { code: 0, data: { 42: { room_id: 789, keyframe: '//i0.hdslb.com/bfs/live/frame.jpg' } } };
+      return { code: 0, data: { 42: { room_id: 789, cover_from_user: '//i0.hdslb.com/bfs/live/42.jpg' } } };
+    }
     if (url.pathname.endsWith('/live-activity-player.html')) previews.push(url.searchParams);
     if (!url.pathname.endsWith('/GetWebList')) return null;
     lists++;
@@ -49,6 +56,11 @@ try {
   await cover.first().waitFor();
   assert.equal(lists, 1);
   assert.equal(await cover.count(), 2);
+  const image = cover.last().locator('img');
+  await image.waitFor();
+  assert.equal(await image.getAttribute('src'), 'https://i0.hdslb.com/bfs/live/42.jpg');
+  assert.deepEqual(requests, [['42']]);
+  assert.equal(await cover.first().locator('img').getAttribute('src'), 'https://i0.hdslb.com/bfs/live/1.jpg');
   assert.equal(await cover.first().getAttribute('href'), 'https://live.bilibili.com/12345');
   await cover.first().hover();
   await page.waitForTimeout(600);
@@ -101,11 +113,16 @@ try {
   const status = page.locator('#margin-root .status').filter({ hasText: '直播测试错误' });
   await status.waitFor();
   fail = false;
+  const mismatched = page.waitForResponse(r => r.url().includes('get_status_info_by_uids'));
   await status.getByRole('button').click();
   await cover.first().waitFor();
+  await mismatched;
+  assert.equal(await image.count(), 0);
   await configure({ homeDefaultTab: 'live', liveHoverPreview: false });
   await page.reload();
   await cover.first().waitFor();
+  await image.waitFor();
+  assert.equal(await image.getAttribute('src'), 'https://i0.hdslb.com/bfs/live/frame.jpg');
   for (const width of [1440, 900, 640]) {
     await page.setViewportSize({ width, height: 900 });
     await page.waitForTimeout(140);

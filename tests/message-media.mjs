@@ -26,7 +26,7 @@ try{
       { talker_id: 102, session_type: 1, last_msg: regularMessage },
     ] } };
   });
-  await ctx.route('**/x/emote/user/panel/web?*',async route=>{emojiLoads++;await json(route,{code:0,data:{packages:[{id:1,text:'小电视',emote:emotes.map(e=>({text:e.text,url:e.gif_url,flags:{unlocked:true}}))},{id:2,text:'颜文字',emote:[{text:'[开心]',url:'https://i0.hdslb.com/happy.png'}]}]}});});
+  await ctx.route('**/x/emote/user/panel/web?*',async route=>{emojiLoads++;await json(route,{code:0,data:{packages:[{id:1,text:'小电视',emote:emotes.map(e=>({text:e.text,url:e.gif_url,flags:{unlocked:true}}))},{id:2,text:'颜文字',emote:[...['(⌒▽⌒)','（￣▽￣）','╮(￣▽￣)╭','（/TДT)/','( ´_ゝ｀)','(ง •̀_•́)ง'].map(text=>({text,type:4}))]}]}});});
   await ctx.route('**/fetch_session_msgs?*',async route=>{
     const talker=Number(new URL(route.request().url()).searchParams.get('talker_id'));
     const messages=sent.filter(m=>m.to===talker).map((m,i)=>({sender_uid:m.from,msg_type:m.type,content:JSON.stringify(m.content),timestamp:Math.floor(Date.now()/1000),msg_key:String(i+1),msg_seqno:i+3})).reverse();
@@ -76,12 +76,28 @@ try{
     assert.equal(await draftValue(input),'a[tv_doge]c');assert.equal(await input.locator('img[alt="[tv_doge]"]').count(),1);assert.equal(emojiLoads,1);
     await page.locator(`${root} [aria-label="选择表情"]`).click();await panel.getByRole('searchbox').fill('不存在');assert(await panel.getByText('没有找到表情').isVisible());
     await page.keyboard.press('Escape');assert(await panel.isHidden());assert(await page.locator(`${root} [aria-label="选择表情"]`).evaluate(e=>e.getRootNode().activeElement===e));
-    await page.locator(`${root} [aria-label="选择表情"]`).click();await panel.getByRole('tab',{name:'颜文字'}).click();assert(await panel.getByRole('button',{name:'[开心]',exact:true}).isVisible());await page.keyboard.press('Escape');assert.equal(emojiLoads,1);
+    await page.locator(`${root} [aria-label="选择表情"]`).click();await panel.getByRole('tab',{name:'颜文字'}).click();assert.equal(emojiLoads,1);
+    const faces=panel.locator('.wh-emote-text');
+    assert.equal(await faces.count(),6);
+    await panel.screenshot({path:join(out,'kaomoji.png')});
+    assert(await faces.evaluateAll(nodes=>nodes.every(n=>n.clientHeight<=22 && n.scrollWidth<=n.clientWidth)), 'each kaomoji fits in a single line');
+    await faces.first().locator('..').focus();
+    await page.keyboard.press('ArrowDown');
+    assert(await faces.nth(2).evaluate(n=>n.getRootNode().activeElement===n.parentElement));
+    await page.keyboard.press('Escape');
   });
   await check('failed text keeps draft; successful native emoji renders original GIF',async()=>{
     failText=true;await send.click();await page.waitForTimeout(200);assert.equal(await draftValue(input),'a[tv_doge]c');assert.equal(sent.length,0);
     failText=false;await send.click();await page.waitForFunction(()=>document.getElementById('margin-root').shadowRoot.querySelector('.wh-input').textContent==='');
     await page.locator(`${root} .wh-inline-emote`).waitFor();assert((await page.locator(`${root} .wh-inline-emote`).getAttribute('src')).endsWith('.gif'));assert.equal(sent[0].face,'1');
+  });
+  await check('kaomoji inserts plain text',async()=>{
+    await page.locator(`${root} [aria-label="选择表情"]`).click();
+    await panel.getByRole('tab',{name:'颜文字'}).click();
+    await panel.locator('.wh-emote-text').nth(2).click();
+    assert.equal(await draftValue(input),'╮(￣▽￣)╭');
+    assert.equal(await input.locator('img').count(),0);
+    await input.fill('');
   });
   await check('attachment preview/remove never uploads before send',async()=>{
     await pick.setInputFiles(file);assert(await attachment.isVisible());assert.equal(uploads,0);await page.locator(`${root} [aria-label="移除图片"]`).click();assert(await attachment.isHidden());assert.equal(uploads,0);

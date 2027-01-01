@@ -2,7 +2,32 @@
 
 # Changelog
 
-Entries are grouped according to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version headings link to their GitHub releases. Display versions (`version_name`) and GitHub Release titles use three-part SemVer (`X.Y.Z`). The browser-store `manifest.version` and Git tags follow a monotonically increasing `0.Y0.Z` scheme (`0.60.x` → `0.70.x`) solely for Chrome/Edge extension store upgrade ordering. Every formal release must document all user-facing changes since the previous release in both `CHANGELOG.md` and `CHANGELOG.en.md`. `npm run check:release` and the build automatically validate the release entries' format.
+Entries are grouped according to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version headings link to their GitHub releases. Display versions (`version_name`) and GitHub Release titles use three-part SemVer (`X.Y.Z`). From 1.0.0, store and display versions match, with a `v` prefix for Git tags. Earlier releases used `0.Y0.Z` for upgrade ordering. Every formal release must document all user-facing changes since the previous release in both `CHANGELOG.md` and `CHANGELOG.en.md`. `npm run check:release` and the build automatically validate the release entries' format.
+
+## [v1.0.0](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v1.0.0) · 2027-01-01
+
+### Added
+
+- Customize playback speed in 0.1× steps, optionally remember it and edit or reset shortcuts with conflict checks. Clearing the speed field keeps the current speed. (#352, #353)
+- Hide the listening shortcut or pin up to three sections. Pins return to the menu on narrow screens. (#356, #359)
+- Filter the feed by follow group (off by default) and loaded favorites by duration. (#362, #363)
+- Ambient light fades on pause and returns on playback. The HDR shortcut can be hidden independently and stays visible by default. (#367)
+
+### Changed
+
+- Cover buttons and context menus share a Watch Later queue. Add or remove from either, see feedback near the card and refresh on return. Unconfirmed writes prompt a retry. (#382)
+- Avoid rescanning processed comment trees and keep actions accessible in narrow HD layouts. (#372, #374, #380)
+
+### Fixed
+
+- Keep a newly opened context menu visible when the card has just scrolled into view. Reserve space for the player header search field in smaller windows.
+- Duplicate native headers on playback and search pages and floating progress position after fullscreen exit. (#351, #360)
+- Listening menus hidden behind video, spectrum overlap on short screens, identification of separate parts and playback state after failed track changes. (#381, #369)
+- History filters across pages, pagination after filtering, gaps after moving or removing favorites and missing background and listening activity. (#369, #375)
+- Missing or stretched live covers, retries for failed batches and missing fallback URLs on some media hosts. (#368, #375, #376)
+- Precision loss between speed controls and shortcuts, speed restoration across parts or late-loading controls, and recognition of Option shortcuts on macOS. Keep HDR and speed controls in a stable order to preserve keyboard focus.
+- Stale city suggestions after switching back to automatic location. (#73)
+- Activity card overlap, message text-face layout and keyboard navigation, and dark article formula images. (#364, #377, #379)
 
 ## [v0.7.60](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.60) · 2026-12-20
 

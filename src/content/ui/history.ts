@@ -154,14 +154,20 @@ export class HistoryApp {
     if (this.lifetime.signal.aborted || this.loading || this.done) return;
     this.loading = true;
     const gen = this.gen;
+    this.status.replaceChildren();
     const sk = Array.from({ length: this.total ? 2 : 5 }, () => h('div', { class: 'hi-row sk' }, h('span', { class: 'hi-time' }), h('i', { class: 'hi-dot' }), h('div', { class: 'hi-card' }, h('span', { class: 'hi-cover' }), h('div', {}, h('div', { class: 'line' }), h('div', { class: 'line short' })))));
     this.list.append(...sk);
     try {
       let items: HistItem[];
       if (this.keyword) {
-        const r = await historySearch(this.keyword, this.page);
-        if (gen !== this.gen) return;
-        items = r.list; this.page++; this.done = !r.more;
+        // Empty filtered pages don't move the scroll sentinel. Skip a bounded
+        // batch and keep an explicit way to continue even on a short viewport.
+        let remaining = 5;
+        do {
+          const r = await historySearch(this.keyword, this.page, this.kind);
+          if (gen !== this.gen) return;
+          items = r.list; this.page++; this.done = !r.more;
+        } while (!items.length && !this.done && --remaining > 0);
       } else {
         const r = await historyList(this.kind, this.cursor);
         if (gen !== this.gen) return;
@@ -175,8 +181,14 @@ export class HistoryApp {
       this.syncGroupVisibility();
       this.total += items.length;
       this.updateCount();
-      if (!this.total) this.list.append(h('div', { class: 'ms-empty' }, h('p', {}, this.keyword ? `没有找到「${this.keyword}」` : '这里还空着')));
-      else if (this.done) this.status.textContent = '— 到底了 —';
+      // Local filters can hide an entire cursor page. The sentinel may remain
+      // in view, so keep a manual way forward for both paging modes.
+      if (!this.done) {
+        const more = h('button', { class: 'ghost small', type: 'button' }, '加载更多');
+        more.onclick = () => void this.load();
+        this.status.append(more);
+      } else if (!this.total) this.list.append(h('div', { class: 'ms-empty' }, h('p', {}, this.keyword ? `没有找到「${this.keyword}」` : '这里还空着')));
+      else this.status.textContent = '— 到底了 —';
     } catch (e) {
       if (gen !== this.gen) return;
       sk.forEach((n) => n.remove());
@@ -243,6 +255,7 @@ export class HistoryApp {
             g.remove();
             if (g === this.group) { this.group = null; this.bucket = ''; }
           }
+          this.syncGroupVisibility();
           if (!this.list.querySelector('.hi-row:not(.sk)')) {
             if (this.done) {
               this.status.textContent = '';

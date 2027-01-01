@@ -49,6 +49,18 @@ try {
   await dominant(2);
   await p.waitForTimeout(450);
   assert.notEqual(await glow.evaluate(el=>getComputedStyle(el).boxShadow),'none');
+  await p.locator('video').evaluate(v => v.pause());
+  await p.waitForFunction(() => document.querySelector('[data-margin-glow]')?.style.getPropertyValue('--margin-glow') === 'none');
+  await p.locator('video').evaluate(v => v.play());
+  await dominant(2);
+  await p.waitForTimeout(450);
+  assert.equal(await glow.count(), 1, 'quick resume cancels fade cleanup');
+  await p.locator('video').evaluate(v => v.pause());
+  await glow.waitFor({ state: 'detached', timeout: 2000 });
+  await p.locator('video').evaluate(v => v.dispatchEvent(new Event('seeked')));
+  assert.equal(await glow.count(), 0);
+  await p.locator('video').evaluate(v => v.play());
+  await dominant(2);
   await seed({});
   await glow.waitFor({state:'detached'});await card.waitFor();
   console.log('PASS glow follows video, end cards hidden, cancel and replay retained, both default off and reversible');

@@ -2,10 +2,10 @@
  * Hover popover family for top bar entries: partitions / live / messages / dynamics / history / favorites / Watch Later,
  * with a Safe Triangle corridor so moving the mouse into the panel never dismisses it; content carries short-term caching and a "videos only" filter.
  */
+import { ZONES } from '../../shared/zones';
 import { DYN_FEATURES, followFeed, followingLive, portal, toDyn, type Dyn } from '../api/dyn';
 import { historyList, type Cursor } from '../api/history';
 import { folders } from '../api/fav';
-import { watchLater, removeWatchLater } from '../api/search';
 import { toast } from './controls';
 import { unread } from '../api/msg';
 import { bvidFromHref } from '../tags';
@@ -15,7 +15,7 @@ import { dynCard } from './dyn';
 import type { FilterRuntime } from '../filter-runtime';
 import type { FilterTarget } from '../filter';
 import { targetOfPopRow } from '../filter-targets';
-import { laterButton } from './later-btn';
+import { laterButton, readLater, changeLater } from './later-btn';
 import { openBili } from '../navigation';
 import { loadSettings, onSettingsChange, saveSettings } from '../../shared/settings';
 import { inSafeTriangle, type Point2D } from './safe-triangle';
@@ -516,14 +516,6 @@ function previewPages(fetchPage: (first: boolean) => Promise<{ rows: PopRow[]; m
   return { load: () => page(true), more: async () => await page(false) ?? [] };
 }
 
-/** B 站分区：番剧影视走频道页，其余走 /c/ 分区页 */
-const ZONES: [string, string][] = [
-  ['番剧', 'anime/'], ['国创', 'guochuang/'], ['电影', 'movie/'], ['电视剧', 'tv/'], ['纪录片', 'documentary/'], ['综艺', 'variety/'],
-  ['动画', 'c/douga/'], ['游戏', 'c/game/'], ['鬼畜', 'c/kichiku/'], ['音乐', 'c/music/'], ['舞蹈', 'c/dance/'], ['影视', 'c/cinephile/'],
-  ['娱乐', 'c/ent/'], ['知识', 'c/knowledge/'], ['科技', 'c/tech/'], ['资讯', 'c/information/'], ['美食', 'c/food/'], ['生活', 'c/life/'],
-  ['汽车', 'c/car/'], ['时尚', 'c/fashion/'], ['运动', 'c/sports/'], ['动物圈', 'c/animal/'], ['课堂', 'cheese/'], ['排行榜', 'v/popular/rank/all'],
-];
-
 export const POPS: Record<string, (o: { onDyn?: () => void; msgRemind?: () => boolean }) => PopSpec> = {
   分区: () => ({
     title: '分区', all: { href: 'https://www.bilibili.com/v/popular/all', label: '热门' }, empty: '', grid: true,
@@ -612,11 +604,11 @@ export const POPS: Record<string, (o: { onDyn?: () => void; msgRemind?: () => bo
     title: '稍后再看', all: { href: 'https://www.bilibili.com/list/watchlater', label: '全部' }, empty: '稍后再看是空的',
     filterRow: (r) => targetOfPopRow(r),
     ...previewPages(async () => {
-      const l = await watchLater();
+      const l = await readLater();
       return l && { more: false, rows: l.map((x) => ({
         href: `https://www.bilibili.com/list/watchlater?bvid=${x.bvid}&margin_resume=1`, title: x.title, who: x.author, sub: dur(x.duration), cover: x.cover,
         progress: x.duration > 0 ? (x.progress < 0 ? 1 : x.progress / x.duration) : undefined,
-        remove: () => removeWatchLater(x.aid),
+        remove: async () => (await changeLater(x.bvid, x.aid, true)).ok,
       })) };
     }),
   }),
