@@ -69,6 +69,17 @@ try {
     return element.nextElementSibling === wide;
   }), true, 'speed button sits immediately before the wide-screen button');
   checks.push('speed button mounts in the native control bar before wide screen');
+  const hdr = page.locator('.bpx-player-control-bottom-right .m-hdr-btn');
+  await hdr.waitFor({state:'attached'});
+  for (const control of [hdr, button]) {
+    assert(await control.evaluate(async el => {
+      el.focus({preventScroll:true});
+      window.dispatchEvent(new Event('pageshow'));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return document.activeElement === el && !!document.querySelector('.m-hdr-btn + .m-speed-btn + .bpx-player-ctrl-wide');
+    }), 'HDR and speed should retain order and keyboard focus on resync');
+  }
+  checks.push('HDR and speed retain keyboard focus and button order on resync');
 
   await button.click();
   await menu.waitFor({ state: 'visible' });

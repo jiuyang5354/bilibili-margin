@@ -25,7 +25,7 @@ Entries are grouped according to [Keep a Changelog](https://keepachangelog.com/e
 - Listening menus hidden behind video, spectrum overlap on short screens, identification of separate parts and playback state after failed track changes. (#381, #369)
 - History filters across pages, pagination after filtering, gaps after moving or removing favorites and missing background and listening activity. (#369, #375)
 - Missing or stretched live covers, retries for failed batches and missing fallback URLs on some media hosts. (#368, #375, #376)
-- Precision loss between speed controls and shortcuts, speed restoration across parts or late-loading controls, and recognition of Option shortcuts on macOS.
+- Precision loss between speed controls and shortcuts, speed restoration across parts or late-loading controls, and recognition of Option shortcuts on macOS. Keep HDR and speed controls in a stable order to preserve keyboard focus.
 - Stale city suggestions after switching back to automatic location. (#73)
 - Activity card overlap, message text-face layout and keyboard navigation, and dark article formula images. (#364, #377, #379)
 

@@ -299,7 +299,11 @@ export class WatchHdrController {
         button.append(pill);
         button.addEventListener('click', event => { event.stopPropagation(); void this.toggle(); });
       }
-      const before = controls.querySelector(':scope > .bpx-player-ctrl-wide') ?? controls.querySelector(':scope > .bpx-player-ctrl-web');
+      // Keep HDR before speed. Both controllers resync independently, and moving
+      // a focused button with insertBefore would drop keyboard focus.
+      const before = controls.querySelector(':scope > .m-speed-btn')
+        ?? controls.querySelector(':scope > .bpx-player-ctrl-wide')
+        ?? controls.querySelector(':scope > .bpx-player-ctrl-web');
       if (this.button.parentElement !== controls || (before && this.button.nextElementSibling !== before)) controls.insertBefore(this.button, before);
       if (this.button.getAttribute('aria-pressed') !== String(this.enabled)) this.button.setAttribute('aria-pressed', String(this.enabled));
     } else this.button?.remove();
