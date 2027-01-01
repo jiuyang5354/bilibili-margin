@@ -249,7 +249,7 @@ export class VideoSpeedController {
     this.paintShortcuts();
   }
 
-  rememberRate(rate: number): void {
+  private rememberRate(rate: number): void {
     if (this.remember) writeStoredSpeed(rate);
   }
 
