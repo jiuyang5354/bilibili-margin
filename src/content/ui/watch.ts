@@ -742,31 +742,6 @@ export class WatchSkin {
       tipEl.classList.add('on');
       clearTimeout(tipT); tipT = window.setTimeout(() => tipEl?.classList.remove('on'), 900);
     };
-    // v0.49 无极倍速：X 减 0.1×、C 加 0.1×（0.1–16×），Z 在当前倍速和 1× 之间来回切
-    let lastRate = 1;
-    const videoKey = () => location.pathname + '?p=' + (new URLSearchParams(location.search).get('p') || '1');
-    let shortcut: { video: HTMLVideoElement; key: string; nativeDefault: number; rate: number } | undefined;
-    const releaseShortcut = () => {
-      if (!shortcut) return;
-      const { video, nativeDefault, rate } = shortcut;
-      video.removeEventListener('ratechange', checkShortcut);
-      video.removeEventListener('loadstart', checkShortcut);
-      if (video.defaultPlaybackRate === rate) video.defaultPlaybackRate = nativeDefault;
-      shortcut = undefined;
-    };
-    const checkShortcut = () => {
-      if (!shortcut) return;
-      const { video, rate, key } = shortcut;
-      if (key !== videoKey() || !this.settings.speedKeys) {
-        const inherited = video.playbackRate === rate && video.defaultPlaybackRate === rate;
-        releaseShortcut();
-        if (inherited) video.playbackRate = video.defaultPlaybackRate;
-        lastRate = 1;
-      } else if (video.playbackRate !== rate || video.defaultPlaybackRate !== rate) {
-        // 原生播放器已选择倍速，后续加载交回原站。
-        releaseShortcut();
-      }
-    };
     document.addEventListener('keydown', (e) => {
       if (isShortcutRecording() || e.defaultPrevented || !this.settings.speedKeys) return;
       const action = matchesShortcut(e, this.settings.shortcuts.speedDown) ? 'down'
@@ -777,22 +752,10 @@ export class WatchSkin {
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
       const v = playerVideo(true);
       if (!v) return;
-      checkShortcut();
-      if (shortcut && shortcut.video !== v) { releaseShortcut(); lastRate = 1; }
       e.preventDefault(); e.stopPropagation();
-      const cur = Math.round(v.playbackRate * 10) / 10;
-      let n: number;
-      if (action === 'toggle') { if (cur === 1) n = lastRate === 1 ? 1 : lastRate; else { lastRate = cur; n = 1; } }
-      else n = Math.min(16, Math.max(0.1, Math.round((cur + (action === 'up' ? 0.1 : -0.1)) * 10) / 10));
-      if (action !== 'toggle' && n !== 1) lastRate = n;
-      shortcut = { video: v, key: videoKey(), nativeDefault: shortcut?.nativeDefault ?? v.defaultPlaybackRate, rate: n };
-      v.defaultPlaybackRate = n;
-      v.playbackRate = n;
-      v.addEventListener('ratechange', checkShortcut);
-      v.addEventListener('loadstart', checkShortcut);
-      this.videoSpeed?.syncRate();
-      this.videoSpeed?.rememberRate(n);
-      volTip(`${n.toFixed(1)}×`);
+      // Festival pages use the keys without inserting a second speed menu.
+      this.videoSpeed ??= new VideoSpeedController(volTip, false, this.settings.shortcuts, false);
+      this.videoSpeed.handleShortcut(v, action);
     }, { capture: true, signal });
     if (this.kind === 'watch') {
       this.videoSpeed = new VideoSpeedController(volTip, this.settings.rememberSpeed, this.settings.shortcuts);

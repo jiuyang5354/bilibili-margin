@@ -39,6 +39,10 @@ describe('shortcut model', () => {
     expect(captureShortcut(key({ key: 'k', ctrlKey: true }), 'Win32').binding).toBe('Mod+K');
     expect(captureShortcut(key({ key: 'k', metaKey: true }), 'MacIntel').binding).toBe('Mod+K');
     expect(captureShortcut(key({ key: 'j', altKey: true }), 'Win32').binding).toBe('Alt+J');
+    const optionQ = key({ key: 'œ', code: 'KeyQ', altKey: true });
+    expect(captureShortcut(optionQ, 'MacIntel').binding).toBe('Alt+Q');
+    expect(matchesShortcut(optionQ, 'Alt+Q', 'MacIntel')).toBe(true);
+    expect(matchesShortcut(key({ key: '中', code: 'KeyQ', isComposing: true }), 'Q', 'MacIntel')).toBe(false);
     expect(captureShortcut(key({ key: 'Shift', shiftKey: true }), 'Win32').pending).toBe(true);
     expect(captureShortcut(key({ key: 'Tab' }), 'Win32').error).toBeTruthy();
   });

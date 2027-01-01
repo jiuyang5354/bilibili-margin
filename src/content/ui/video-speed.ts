@@ -1,7 +1,6 @@
 /**
  * Watch-page speed control: owns the speed button in Bilibili's native control bar and its popover
- * menu. The X / C / Z shortcuts stay in WatchSkin, but report changes through syncRate() so the
- * button always shows the live rate. Native speed selections still take precedence.
+ * menu. The menu and keyboard share a single record of the original native playback rate.
  */
 import { h } from '../dom';
 import { DEFAULT_SHORTCUTS, formatShortcut, type ShortcutMap } from '../../shared/shortcuts';
@@ -52,6 +51,8 @@ export class VideoSpeedController {
   private video: HTMLVideoElement | null = null;
   private player: HTMLElement | null = null;
   private shortcut: Shortcut | undefined;
+  private lastRate = 1;
+  private readonly watched = new WeakSet<HTMLVideoElement>();
   private committing = false;
   private enabled = true;
   private open = false;
@@ -64,7 +65,7 @@ export class VideoSpeedController {
   private mediaEvents: AbortController | null = null;
   private readonly lifetime = new AbortController();
 
-  constructor(private readonly tip: (text: string) => void, private remember = false, shortcuts: ShortcutMap = DEFAULT_SHORTCUTS) {
+  constructor(private readonly tip: (text: string) => void, private remember = false, shortcuts: ShortcutMap = DEFAULT_SHORTCUTS, private readonly withMenu = true) {
     this.shortcuts = shortcuts;
     const { signal } = this.lifetime;
     this.valueEl = h('span', { class: 'm-speed-value' }, '1×');
@@ -195,6 +196,7 @@ export class VideoSpeedController {
     document.addEventListener('fullscreenchange', () => this.setOpen(false), { signal });
     document.addEventListener('margin:page-dispose', () => this.dispose(), { once: true, signal });
 
+    if (!this.withMenu) return;
     this.observer = new MutationObserver(() => this.scheduleSync());
     this.observer.observe(document.documentElement, { childList: true, subtree: true });
     this.scheduleSync();
@@ -207,6 +209,8 @@ export class VideoSpeedController {
       this.clearHoverClose();
       this.setOpen(false);
       this.releaseShortcut();
+      this.video = null;
+      this.lastRate = 1;
       this.button.remove();
       this.menu.remove();
       this.markPlayer(null);
@@ -215,10 +219,20 @@ export class VideoSpeedController {
     this.sync();
   }
 
-  /** Re-read the current video rate after the X / C / Z shortcut or the native menu changed it. */
-  syncRate(): void {
-    this.video = this.findVideo();
-    this.paint(this.current());
+  handleShortcut(video: HTMLVideoElement, action: 'up' | 'down' | 'toggle'): void {
+    if (this.disposed || !this.enabled) return;
+    this.checkShortcut();
+    if (this.video !== video) {
+      this.releaseShortcut();
+      this.video = video;
+      this.lastRate = 1;
+      this.bindVideo(video);
+    }
+    const rate = this.current();
+    if (action === 'toggle') {
+      if (rate !== 1) this.lastRate = rate;
+      this.apply(rate === 1 ? this.lastRate : 1);
+    } else this.nudge(action === 'up' ? 0.1 : -0.1);
   }
 
   setRemember(enabled: boolean): void {
@@ -266,7 +280,7 @@ export class VideoSpeedController {
   }
 
   private sync(): void {
-    if (this.disposed || !this.enabled) return;
+    if (this.disposed || !this.enabled || !this.withMenu) return;
     const video = this.findVideo();
     const player = video?.closest<HTMLElement>('.bpx-player-container')
       ?? document.querySelector<HTMLElement>('.bpx-player-container');
@@ -277,7 +291,10 @@ export class VideoSpeedController {
       this.button.remove();
       this.menu.remove();
       this.markPlayer(null);
-      this.video = video;
+      if (video !== this.video) {
+        this.releaseShortcut();
+        this.video = null;
+      }
       return;
     }
 
@@ -285,6 +302,7 @@ export class VideoSpeedController {
     if (video !== this.video) {
       this.releaseShortcut();
       this.video = video;
+      this.lastRate = 1;
       if (video) {
         this.bindVideo(video);
         if (this.remember) this.restoreRemembered(video);
@@ -297,7 +315,6 @@ export class VideoSpeedController {
       controls.insertBefore(this.button, before);
     }
     if (this.menu.parentElement !== container) container.append(this.menu);
-    if (this.video) this.bindVideo(this.video);
     this.paint(this.current());
     if (this.open) this.positionMenu();
   }
@@ -426,6 +443,7 @@ export class VideoSpeedController {
       video.addEventListener('loadstart', this.checkShortcut, { signal: events.signal });
     }
     const nativeDefault = this.shortcut?.nativeDefault ?? video.defaultPlaybackRate;
+    if (rate !== 1) this.lastRate = rate;
     this.shortcut = { video, key: this.videoKey(), nativeDefault, rate };
     video.defaultPlaybackRate = rate;
     video.playbackRate = rate;
@@ -437,6 +455,7 @@ export class VideoSpeedController {
     if (key !== this.videoKey() || !this.enabled) {
       const inherited = video.playbackRate === rate && video.defaultPlaybackRate === rate;
       this.releaseShortcut();
+      this.lastRate = 1;
       if (inherited) video.playbackRate = video.defaultPlaybackRate;
       this.paint(this.current());
       return;
@@ -468,11 +487,11 @@ export class VideoSpeedController {
   }
 
   private bindVideo(video: HTMLVideoElement): void {
-    if (video.hasAttribute('data-margin-speed-watch')) return;
-    video.setAttribute('data-margin-speed-watch', '');
+    if (this.watched.has(video)) return;
+    this.watched.add(video);
     video.addEventListener('ratechange', () => this.paint(this.current()), { signal: this.lifetime.signal });
     video.addEventListener('loadstart', () => {
-      if (this.enabled && this.remember) this.restoreRemembered(video);
+      if (this.enabled && this.remember && this.video === video) this.restoreRemembered(video);
     }, { signal: this.lifetime.signal });
   }
 

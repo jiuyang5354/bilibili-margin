@@ -740,16 +740,16 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const intervalOptions: [string, string][] = [['0', '关闭'], ['1', '1 小时'], ['6', '6 小时'], ['12', '12 小时'], ['24', '每天'], ['72', '3 天'], ['168', '每周']];
   const updateInterval = segmented<string>(intervalOptions, String(s0.updateInterval), (v) => save({ updateInterval: Number(v) }));
   const shortcutSettings = createShortcutSettings(get, save, say);
-  const initialCommandKey = formatShortcut(s0.shortcuts.commandPalette);
-  const cmdKRow = row(`${initialCommandKey} 打开命令面板`, '关闭后仍可按 / 打开', cmdKT);
-  const searchCmdRow = row('搜索页「命令」按钮', `在搜索页顶栏显示「命令 ${initialCommandKey}」按钮；隐藏后仍可用快捷键打开，也可右键该按钮快速隐藏`, searchCmdBtnT);
-  const hdrRow = row('SDR 转 HDR 增强', `通过 WebGPU Extended HDR 将 SDR 视频高光拓展至 HDR 屏幕（默认关闭，可在播放器栏按钮或按 ${formatShortcut(s0.shortcuts.hdrToggle)} 一键切换）`, hdrEnhanceT);
-  const speedRow = row('播放器倍速菜单', `用自定义倍速菜单替换 B 站原生倍速按钮，并启用 ${formatShortcut(s0.shortcuts.speedDown)} 减速、${formatShortcut(s0.shortcuts.speedUp)} 加速、${formatShortcut(s0.shortcuts.speedToggle)} 在 1× 与上次倍速间切换`, spdK);
+  const cmdKRow = row('打开命令面板', null, cmdKT);
+  const searchCmdRow = row('搜索页「命令」按钮', null, searchCmdBtnT);
+  const hdrRow = row('SDR 转 HDR 增强', null, hdrEnhanceT);
+  const speedRow = row('播放器倍速菜单', null, spdK);
   const setRowCopy = (target: HTMLElement, label: string | null, hint: string): void => {
     const labelEl = target.querySelector<HTMLElement>('.row-label > span');
     const hintEl = target.querySelector<HTMLElement>('.row-label > small');
     if (label !== null && labelEl) labelEl.textContent = label;
     if (hintEl) hintEl.textContent = hint;
+    else labelEl?.after(h('small', {}, hint));
   };
   const paintShortcutHints = (s: Settings): void => {
     const commandKey = formatShortcut(s.shortcuts.commandPalette);

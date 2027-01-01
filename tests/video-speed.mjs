@@ -113,6 +113,13 @@ try {
     assert.equal(await rate(), 2.35, 'empty custom rate should not change playback');
     assert.equal(await custom.inputValue(), '2.35');
   }
+  await custom.evaluate(input => input.blur());
+  await page.keyboard.press('c');
+  assert.equal(await rate(), 2.45, 'keyboard steps preserve the hundredths from the menu');
+  await page.keyboard.press('z');
+  assert.equal(await rate(), 1);
+  await page.keyboard.press('z');
+  assert.equal(await rate(), 2.45);
   await custom.fill('99');
   await custom.press('Enter');
   assert.equal(await rate(), 16);
@@ -151,7 +158,7 @@ try {
   assert.equal(await rate(), 1.75);
   assert.equal(await menu.locator('.m-speed-option[aria-checked="true"]').count(), 0);
   await page.keyboard.press('c');
-  assert.equal(await rate(), 1.9);
+  assert.equal(await rate(), 1.85);
   checks.push('native speed selection takes precedence and the next shortcut continues from it');
 
   await button.click();
@@ -210,13 +217,32 @@ try {
   await page.waitForFunction(() => Math.abs(document.querySelector('video').playbackRate - 1.25) < 0.01);
   assert.equal(await button.locator('.m-speed-value').textContent(), '1.25×');
   await page.keyboard.press('c');
-  await page.waitForFunction(() => Math.abs(document.querySelector('video').playbackRate - 1.4) < 0.01);
+  await page.waitForFunction(() => Math.abs(document.querySelector('video').playbackRate - 1.35) < 0.01);
+  await page.evaluate(() => {
+    history.replaceState(null, '', '?p=2');
+    document.querySelector('video').dispatchEvent(new Event('loadstart'));
+  });
+  assert.equal(await rate(), 1.35);
   await page.reload();
   await page.locator('#margin-watch-top .top').waitFor({ state: 'attached' });
   await button.waitFor({ state: 'visible' });
-  await page.waitForFunction(() => Math.abs(document.querySelector('video').playbackRate - 1.4) < 0.01);
-  assert.equal(await button.locator('.m-speed-value').textContent(), '1.4×');
+  await page.waitForFunction(() => Math.abs(document.querySelector('video').playbackRate - 1.35) < 0.01);
+  assert.equal(await button.locator('.m-speed-value').textContent(), '1.35×');
   checks.push('remember last speed restores menu and shortcut choices after reload');
+  await page.evaluate(() => {
+    const video = document.querySelector('video');
+    const replacement = video.cloneNode();
+    const bar = document.querySelector('.bpx-player-control-bottom-right');
+    const parent = bar.parentElement;
+    bar.remove();
+    video.replaceWith(replacement);
+    setTimeout(() => parent.append(bar), 250);
+  });
+  await button.waitFor({ state: 'visible' });
+  await page.waitForFunction(() => document.querySelector('video').playbackRate === 1.35, null, {timeout:2500});
+  await page.keyboard.press('c');
+  await page.evaluate(() => document.dispatchEvent(new Event('margin:page-dispose')));
+  assert.equal(await page.locator('video').evaluate(v => v.defaultPlaybackRate), 1);
   assert.deepEqual(errors, []);
   checks.forEach((check) => console.log('PASS ' + check));
 } finally {

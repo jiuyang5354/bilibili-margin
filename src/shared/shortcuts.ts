@@ -97,9 +97,13 @@ export function ariaShortcut(value: unknown): string {
 
 function eventKey(event: KeyboardEvent): string | null {
   const key = event.key;
-  if (!key || MODIFIER_KEYS.has(key)) return null;
+  if (!key || event.isComposing || MODIFIER_KEYS.has(key)) return null;
   const upper = key.toUpperCase();
   if (/^[A-Z0-9]$/.test(upper) || /^F(?:[1-9]|1[0-2])$/.test(upper)) return upper;
+  // Option+Q can produce œ. Use the physical key for modified symbols only.
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+    return /^(?:Key([A-Z])|Digit([0-9]))$/.exec(event.code)?.slice(1).find(Boolean) ?? null;
+  }
   return null;
 }
 
