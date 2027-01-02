@@ -4,7 +4,7 @@
  */
 import { type BiliId } from '../../shared/json';
 import { attachPreview } from './preview';
-import { saveSettings, type Settings } from '../../shared/settings';
+import { orderFeedGroups, saveSettings, type Settings } from '../../shared/settings';
 import { nav } from '../api/http';
 import { account, accountStat, onPersonalDispose } from '../api/account';
 import { followFeed, followFeedUpdates, followings, followingLive, portal, searchFollowing, type Dyn, type FeedType, type LiveUp, type Up } from '../api/dyn';
@@ -35,6 +35,10 @@ function matchesTab(d: Dyn, tab: FeedTab): boolean {
 }
 /** 分组筛选时一页全量流可能零命中：自动连翻上限（空页熔断），超限停下等用户点「继续查找」 */
 const GROUP_AUTO_PAGES = 3;
+/** 分组排序柄长按多久进入拖动（毫秒） */
+const GROUP_SORT_LONGPRESS_MS = 100;
+/** 长按计时内移动超过这个距离（px）视为放弃长按 */
+const GROUP_SORT_CANCEL_PX = 6;
 const ext = { target: '_blank', rel: 'noopener' };
 const face = (src: string, cls: string, w = 96) => h('img', { class: cls, src: src ? `${src}@${w}w_${w}h_1c.webp` : '', alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
 
@@ -82,6 +86,8 @@ export class FeedApp {
   private groupLabel!: HTMLElement;
   private groupMenu!: HTMLElement;
   private groupList!: HTMLElement;
+  private groupReset!: HTMLButtonElement;
+  private groupResetting = false;
 
   constructor(settings: Settings) {
     this.shell = new PageShell(settings, 'feed');
@@ -90,7 +96,8 @@ export class FeedApp {
     const t = new URLSearchParams(location.search).get('tab');
     this.type = t === 'posts' || t === 'video' || t === 'pgc' || t === 'article' ? t : 'all';
     const g = new URLSearchParams(location.search).get('group');
-    this.group = settings.feedGroupFilter && g && /^-?\d+$/.test(g) ? g : '';
+    // URL 参数优先；没有时恢复上次选中的分组（仅分组筛选开启时）
+    this.group = settings.feedGroupFilter ? (g && /^-?\d+$/.test(g) ? g : settings.feedGroupLast) : '';
     const signal = this.lifetime.signal;
     const dispose = () => {
       this.gen++;
@@ -116,6 +123,15 @@ export class FeedApp {
       this.syncGroupUI();
       this.writeGroupParam();
       this.reload();
+    }
+    // 其他标签改了本地分组顺序时同步过来（本页拖动已就地更新 this.groups，顺序相同则跳过）
+    if (s.feedGroupFilter && this.groupsLoaded && this.groups.length) {
+      const ordered = orderFeedGroups(this.groups, s.feedGroupOrder);
+      if (ordered.some((g, i) => g !== this.groups[i])) {
+        this.groups = ordered;
+        this.renderGroupList();
+        this.syncGroupUI();
+      }
     }
     this.syncHot();
     this.applyLayout();
@@ -173,7 +189,7 @@ export class FeedApp {
     this.groupWrap.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !this.groupMenu.hidden) { this.setGroupOpen(false); this.groupBtn.focus(); return; }
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-      const items = [...this.groupList.querySelectorAll<HTMLButtonElement>('.fd-group-item')];
+      const items = [...this.groupList.querySelectorAll<HTMLButtonElement>('.fd-group-select')];
       const i = items.indexOf(e.target as HTMLButtonElement);
       e.preventDefault();
       if (i < 0) { this.setGroupOpen(true); return; }
@@ -480,14 +496,202 @@ export class FeedApp {
     history.replaceState(null, '', u);
   }
 
-  private groupItem(id: string, name: string, count?: number): HTMLButtonElement {
-    const b = h('button', {
-      class: 'fd-group-item', type: 'button', role: 'option', 'aria-selected': String(id === this.group),
+  private groupItem(id: string, name: string, count?: number): HTMLElement {
+    const select = h('button', {
+      class: 'fd-group-select', type: 'button', role: 'option', 'aria-selected': String(id === this.group),
       onclick: () => { this.setGroup(id); this.setGroupOpen(false); this.groupBtn.focus(); },
     }, h('span', { class: 'fd-group-name' }, name),
       count !== undefined ? h('i', { class: 'fd-group-count' }, String(count)) : null) as HTMLButtonElement;
-    b.dataset.group = id;
-    return b;
+    select.dataset.group = id;
+    // 「全部分组」是固定入口不参与排序，其余分组前面带长按拖动排序柄（占位保持名称对齐）
+    const lead = id
+      ? this.groupSortHandle(id, name)
+      : h('span', { class: 'fd-group-sort-spacer', 'aria-hidden': 'true' });
+    return h('div', { class: 'fd-group-item' }, lead, select);
+  }
+
+  private renderGroupList(): void {
+    // 「重置排序」与分组行同层，排在列表最后一行（拉到底才出现）
+    this.groupReset = h('button', { class: 'fd-group-reset', type: 'button', onclick: () => void this.resetGroupOrder() }, '重置排序') as HTMLButtonElement;
+    this.groupReset.disabled = this.groupResetting;
+    this.groupList.replaceChildren(
+      this.groupItem('', '全部分组', this.totalFollowing || undefined),
+      ...this.groups.filter(g => g.count > 0).map(g => this.groupItem(g.id, g.name, g.count)),
+      this.groupReset);
+  }
+
+  /** 分组行前面的排序柄：悬停显形，长按 0.1s 后进入拖动，松手把新顺序存本地（B 站无排序 API） */
+  private groupSortHandle(id: string, name: string): HTMLButtonElement {
+    const handle = h('button', {
+      class: 'fd-group-sort', type: 'button', title: '长按拖动排序', 'aria-label': `长按拖动「${name}」排序`,
+    }, icon('<path d="M9.5 6h.01M14.5 6h.01M9.5 12h.01M14.5 12h.01M9.5 18h.01M14.5 18h.01"/>')) as HTMLButtonElement;
+    const signal = this.lifetime.signal;
+    handle.addEventListener('click', (e: Event) => e.preventDefault(), { signal });
+    handle.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (e.button !== 0 || signal.aborted || this.groupResetting) return;
+      e.preventDefault();
+      const row = handle.closest<HTMLElement>('.fd-group-item');
+      if (!row || !row.isConnected) return;
+      try { handle.setPointerCapture(e.pointerId); } catch { /* 指针已结束时无妨，move/up 另绑在列表上 */ }
+      const pointerId = e.pointerId;
+      const { clientX: startX, clientY: startY } = e;
+      const prevOrder = this.groups.map(g => g.id);
+      let dragging = false;
+      // 拖动期间把页面光标钉成抓手：菜单/空隙/页面任意位置都不跳变，结束时还原
+      const docEl = this.groupList.ownerDocument.documentElement;
+      const prevCursor = docEl.style.cursor;
+      let cursorHeld = false;
+      const releaseCursor = (): void => {
+        if (!cursorHeld) return;
+        cursorHeld = false;
+        docEl.style.cursor = prevCursor;
+      };
+      let timer = window.setTimeout(() => {
+        timer = 0;
+        if (signal.aborted) return;
+        dragging = true;
+        cursorHeld = true;
+        docEl.style.cursor = 'grabbing';
+        row.classList.add('fd-group-dragging');
+        this.groupList.classList.add('fd-group-sorting');
+        // 拖动期间禁用其他分组的排序柄与各行选择按钮，指针划过时不会被它们干扰
+        this.groupList.querySelectorAll<HTMLButtonElement>('.fd-group-sort').forEach(b => { if (b !== handle) b.disabled = true; });
+        this.groupList.querySelectorAll<HTMLButtonElement>('.fd-group-select').forEach(b => { b.disabled = true; });
+        this.groupReset.disabled = true;
+        handle.focus({ preventScroll: true });
+      }, GROUP_SORT_LONGPRESS_MS);
+      const restore = () => {
+        this.groups = orderFeedGroups(this.groups, prevOrder);
+        this.renderGroupList();
+        this.syncGroupUI();
+        const next = [...this.groupList.querySelectorAll<HTMLButtonElement>('.fd-group-sort')]
+          .find(b => b.closest('.fd-group-item')?.querySelector('.fd-group-select')?.getAttribute('data-group') === id);
+        next?.focus({ preventScroll: true });
+      };
+      let finished = false;
+      const finish = (commit: boolean): void => {
+        if (finished) return;
+        finished = true;
+        if (timer) clearTimeout(timer);
+        timer = 0;
+        this.groupList.removeEventListener('pointermove', onMove);
+        this.groupList.removeEventListener('pointerup', onUp);
+        this.groupList.removeEventListener('pointercancel', onUp);
+        const doc = this.groupList.ownerDocument;
+        doc.removeEventListener('pointerup', onUp);
+        doc.removeEventListener('pointercancel', onUp);
+        handle.removeEventListener('keydown', onKey);
+        releaseCursor();
+        this.groupList.classList.remove('fd-group-sorting');
+        this.groupList.querySelectorAll<HTMLButtonElement>('.fd-group-sort').forEach(b => { b.disabled = false; });
+        this.groupList.querySelectorAll<HTMLButtonElement>('.fd-group-select').forEach(b => { b.disabled = false; });
+        this.groupReset.disabled = false;
+        if (!dragging) return;
+        // 松手落位紧随的 click 若落在别的行上会被当成选中，先吞掉这一次；
+        // 但下一次真实按下即解除武装，免得把随后点的「重置排序」也吞掉
+        if (commit) {
+          const disarm = (): void => {
+            this.groupList.removeEventListener('click', suppress, true);
+            this.groupList.removeEventListener('pointerdown', disarm, true);
+          };
+          const suppress = (ev: Event): void => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            disarm();
+          };
+          this.groupList.addEventListener('click', suppress, true);
+          this.groupList.addEventListener('pointerdown', disarm, true);
+          window.setTimeout(disarm, 500);
+        }
+        row.classList.remove('fd-group-dragging');
+        if (!commit || signal.aborted) { restore(); return; }
+        const visible = [...this.groupList.querySelectorAll<HTMLElement>('.fd-group-select')]
+          .map(b => b.dataset.group ?? '').filter(Boolean);
+        const merged = [...visible, ...prevOrder.filter(x => !visible.includes(x))];
+        if (merged.join() === prevOrder.join()) return;
+        const prevGroups = this.groups;
+        this.groups = orderFeedGroups(this.groups, merged);
+        void saveSettings({ feedGroupOrder: merged }).catch(() => {
+          if (signal.aborted) return;
+          this.groups = prevGroups;
+          this.renderGroupList();
+          this.syncGroupUI();
+          toast(this.shell.app, '分组排序保存失败，已还原');
+        });
+      };
+      const onMove = (ev: PointerEvent): void => {
+        if (ev.pointerId !== pointerId || signal.aborted) return;
+        if (!dragging) {
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > GROUP_SORT_CANCEL_PX) finish(false);
+          return;
+        }
+        // 指针越过哪行的中点就插到哪行前面（「全部分组」固定在顶不参与）
+        const rows = [...this.groupList.querySelectorAll<HTMLElement>('.fd-group-item')]
+          .filter(r => r !== row && (r.querySelector('.fd-group-select')?.getAttribute('data-group') ?? '') !== '');
+        for (const r of rows) {
+          const rect = r.getBoundingClientRect();
+          if (ev.clientY < rect.top + rect.height / 2) { this.groupList.insertBefore(row, r); return; }
+        }
+        if (rows.length) this.groupList.insertBefore(row, this.groupReset.isConnected ? this.groupReset : null);
+      };
+      const onUp = (ev: PointerEvent): void => {
+        if (ev.pointerId === pointerId) finish(ev.type === 'pointerup');
+      };
+      const onKey = (ev: KeyboardEvent): void => {
+        if (ev.key !== 'Escape' || !dragging) return;
+        // 只取消拖动并还原顺序，不连带把菜单关掉
+        ev.preventDefault();
+        ev.stopPropagation();
+        finish(false);
+      };
+      // move/up 绑在列表上（柄的指针捕获失败时移出柄范围也收得到），文档再兜底一次松手
+      this.groupList.addEventListener('pointermove', onMove);
+      this.groupList.addEventListener('pointerup', onUp);
+      this.groupList.addEventListener('pointercancel', onUp);
+      const doc = this.groupList.ownerDocument;
+      doc.addEventListener('pointerup', onUp);
+      doc.addEventListener('pointercancel', onUp);
+      handle.addEventListener('keydown', onKey);
+      signal.addEventListener('abort', () => finish(false), { once: true });
+    }, { signal });
+    return handle;
+  }
+
+  /** 底部「重置排序」：按 B 站原序重拉分组并清掉本地顺序；期间锁住排序柄防并发 */
+  private async resetGroupOrder(): Promise<void> {
+    if (this.groupResetting || this.groupReset.disabled || this.lifetime.signal.aborted) return;
+    if (this.groupsPromise && !this.groupsLoaded) return;
+    this.groupResetting = true;
+    this.groupReset.disabled = true;
+    const prevGroups = this.groups;
+    try {
+      const fetched = await followGroups(this.lifetime.signal);
+      if (this.lifetime.signal.aborted) return;
+      this.groups = fetched;
+      this.groupsLoaded = true;
+      this.groupsPromise = Promise.resolve();
+      this.renderGroupList();
+      this.syncGroupUI();
+      await saveSettings({ feedGroupOrder: [] });
+    } catch {
+      if (!this.lifetime.signal.aborted) {
+        this.groups = prevGroups;
+        this.renderGroupList();
+        this.syncGroupUI();
+        toast(this.shell.app, '重置分组排序失败，请重试');
+      }
+    } finally {
+      this.groupResetting = false;
+      this.groupReset.disabled = this.lifetime.signal.aborted;
+    }
+  }
+
+  /** 记住当前分组选择，下次进动态页恢复（URL ?group= 仍优先） */
+  private rememberGroup(id: string): void {
+    if (this.shell.settings.feedGroupLast === id) return;
+    void saveSettings({ feedGroupLast: id }).catch(() => {
+      if (!this.lifetime.signal.aborted) toast(this.shell.app, '记住分组失败，请重试');
+    });
   }
 
   private syncGroupUI(): void {
@@ -518,6 +722,7 @@ export class FeedApp {
   private setGroup(id: string): void {
     if (id === this.group) return;
     this.group = id;
+    this.rememberGroup(id);
     this.host = 0;
     this.strip.querySelectorAll<HTMLElement>('.fd-up').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.mid === '0')));
     this.syncGroupUI();
@@ -531,21 +736,23 @@ export class FeedApp {
     this.groupsPromise ??= (async () => {
       let ok = false;
       try {
-        this.groups = this.shell.settings.feedGroupFilter ? await followGroups(this.lifetime.signal) : [];
+        const fetched = this.shell.settings.feedGroupFilter ? await followGroups(this.lifetime.signal) : [];
+        this.groups = orderFeedGroups(fetched, this.shell.settings.feedGroupOrder);
         this.groupsLoaded = true;
         ok = true;
       } catch { this.groups = []; this.groupsPromise = null; }
       if (this.lifetime.signal.aborted) return;
-      this.groupList.replaceChildren(
-        this.groupItem('', '全部分组', this.totalFollowing || undefined),
-        ...this.groups.filter(g => g.count > 0).map(g => this.groupItem(g.id, g.name, g.count)));
+      this.renderGroupList();
       // 拉取失败不算「分组失效」：保留 URL 参数，load() 里的成员拉取会报错并可重试
       if (ok && this.group && !this.groups.some(g => g.id === this.group && g.count > 0)) {
+        const stale = this.group;
         this.group = '';
         this.writeGroupParam();
+        // 记住的分组已不存在时一并清掉记忆，免得下次进页又被它选中
+        if (this.shell.settings.feedGroupLast === stale) this.rememberGroup('');
       }
       this.syncGroupUI();
-      if (!ok) this.groupList.replaceChildren(h('button', { type: 'button', class: 'fd-group-item', onclick: () => this.setGroupOpen(true) }, '加载失败，点击重试'));
+      if (!ok) this.groupList.replaceChildren(h('button', { type: 'button', class: 'fd-group-select fd-group-retry', onclick: () => this.setGroupOpen(true) }, '加载失败，点击重试'), this.groupReset);
     })();
     return this.groupsPromise;
   }

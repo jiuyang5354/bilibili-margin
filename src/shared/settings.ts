@@ -177,6 +177,10 @@ export interface Settings {
   feedFollowList: boolean;
   /** 动态页按关注分组筛选（实验，默认关闭）：特别关注/默认/自建分组各一档，按转发者（动态作者）归类 */
   feedGroupFilter: boolean;
+  /** 动态页上次选中的关注分组 tagid（'' = 全部分组）；进页恢复它，URL 的 ?group= 优先于它 */
+  feedGroupLast: string;
+  /** 动态页分组下拉的本地顺序（B 站无分组排序 API，仅本机有效）：tagid 列表，排在前面的先显示 */
+  feedGroupOrder: string[];
   /** 低配设备减少动画（v0.47）：暂停背景/天气/悬停动画并压缩过渡 */
   reduceMotion: boolean;
   /** 控件动画；独立于背景和天气的动态效果 */
@@ -244,6 +248,31 @@ export function normalizeHomeOrder(value: unknown): HomeSection[] {
   return out;
 }
 
+/** 关注分组 tagid 只认可选负号的整数（特别关注 -10、默认分组 0 等）；认不出的一律回 ''（全部分组） */
+export function feedGroupId(value: unknown): string {
+  return typeof value === 'string' && /^-?\d+$/.test(value) ? value : '';
+}
+
+/** 分组本地顺序只保留合法 tagid 并去重；不在表里的分组按服务端原顺序排在后面 */
+export function normalizeFeedGroupOrder(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const v of value) {
+    const id = feedGroupId(v);
+    if (id && !out.includes(id)) out.push(id);
+    if (out.length >= 200) break;
+  }
+  return out;
+}
+
+export function orderFeedGroups<T extends { id: string }>(groups: readonly T[], order: readonly string[] = []): T[] {
+  const rank = new Map(normalizeFeedGroupOrder(order).map((id, i) => [id, i]));
+  return groups
+    .map((g, i) => ({ g, i }))
+    .sort((a, b) => ((rank.get(a.g.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.g.id) ?? Number.MAX_SAFE_INTEGER)) || a.i - b.i)
+    .map(({ g }) => g);
+}
+
 export const DEFAULTS: Settings = {
   enabled: true,
   theme: 'auto',
@@ -304,6 +333,8 @@ export const DEFAULTS: Settings = {
   idDrag: false,
   feedFollowList: true,
   feedGroupFilter: false,
+  feedGroupLast: '',
+  feedGroupOrder: [],
   reduceMotion: false,
   uiEffects: true,
   paletteSpeed: 100,
@@ -419,6 +450,8 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     idDrag: r.idDrag === true,
     feedFollowList: r.feedFollowList !== false,
     feedGroupFilter: r.feedGroupFilter === true,
+    feedGroupLast: feedGroupId(r.feedGroupLast),
+    feedGroupOrder: normalizeFeedGroupOrder(r.feedGroupOrder),
     reduceMotion: r.reduceMotion === true,
     uiEffects: r.uiEffects !== false,
     paletteSpeed: clampPaletteSpeed(r.paletteSpeed),
@@ -594,6 +627,8 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (typeof r.autoplayExt === 'boolean') out.autoplayExt = r.autoplayExt;
   if (typeof r.feedFollowList === 'boolean') out.feedFollowList = r.feedFollowList;
   if (typeof r.feedGroupFilter === 'boolean') out.feedGroupFilter = r.feedGroupFilter;
+  if (typeof r.feedGroupLast === 'string') out.feedGroupLast = feedGroupId(r.feedGroupLast);
+  if (Array.isArray(r.feedGroupOrder)) out.feedGroupOrder = normalizeFeedGroupOrder(r.feedGroupOrder);
   if (typeof r.paletteSpeed === 'number') out.paletteSpeed = clampPaletteSpeed(r.paletteSpeed);
   if (r.searchStyle === 'classic' || r.searchStyle === 'new') out.searchStyle = r.searchStyle;
   if (typeof r.hideHotSearch === 'boolean') out.hideHotSearch = r.hideHotSearch;
