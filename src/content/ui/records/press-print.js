@@ -72,7 +72,7 @@ export function print(shop,kit,song,photo){
  const list={face:j+(full?'-face':'-small'),disc:id+(full?'-disc':'-disc-small')}
  if(full)Object.assign(list,{inner:j+'-inner',back:id+'-back',rail:id+'-rail',
    'face-finish':j+'-face-fx','inner-finish':j+'-inner-fx','disc-finish':id+'-disc-fx'})
- const used=new Set()
+ const used=new Set(),acquired=[]
  const maps={}
  const apply=fn=>{
   const tex=new T.CanvasTexture(fn)
@@ -83,18 +83,23 @@ export function print(shop,kit,song,photo){
  const dark=[2,3,5,6,7,8,11,12,13,17].includes(j)
  let stopped=false
  const sheets=Object.entries(list).map(async ([slot,file])=>{
-  const src=await shop.sheet(file)
+  const task=shop.sheet(file)
+  acquired.push(file)
+  const src=await task
   maps[slot]=src
  })
  return {
   ready:Promise.all(sheets).then(()=>{
    if(stopped)return
+   const art=maps.disc?.image
+   const face=maps.face?.image
+   const inner=full?maps.inner?.image:face
+   if(!art||!face||!inner)throw new Error('唱片贴图暂不可用')
    const image=typeof photo==='function'?photo():photo
    maps.sourceImage=image
    const [front,inside]=placements[j]
-   const art=maps.disc.image
-   maps.face=apply(label(song,maps.face.image,front,dark))
-   maps.inner=full?apply(label(song,maps.inner.image,inside,dark)):maps.face
+   maps.face=apply(label(song,face,front,dark))
+   maps.inner=full?apply(label(song,inner,inside,dark)):maps.face
    maps.back??=maps.face;maps.rail??=shop.black
    for(const key of ['face','inner','back','obi'])maps[key+'-finish']??=shop.black
    if(image||!full)maps['disc-finish']=shop.black
@@ -105,7 +110,7 @@ export function print(shop,kit,song,photo){
    if(stopped)return
    stopped=true
    for(const tex of used)tex.dispose()
-   for(const file of Object.values(list))shop.release(file)
+   for(const file of acquired)shop.release(file)
   }
  }
 }

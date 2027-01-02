@@ -9,10 +9,15 @@
  </section>
  <section id="picker" class="glass" aria-label="唱片目录" hidden>
   <nav id="directory" aria-label="选择目录">
+   <button id="collection" aria-expanded="false" aria-controls="catalog" data-icon="library" hidden></button>
    <button id="parts" aria-expanded="false" aria-controls="catalog"></button>
    <button id="chapters" aria-expanded="false" aria-controls="catalog" data-icon="lyrics"></button>
   </nav>
   <section id="catalog" aria-label="曲目选择" hidden>
+   <div id="folderMeta" hidden>
+    <div class="folder-head"><strong id="folderName"></strong><span id="folderCount"></span></div>
+    <small id="folderOwner" hidden></small>
+   </div>
    <div id="lookup">
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.7"/><path d="m13 13 4.5 4.5"/></svg>
     <input type="search" role="combobox" aria-expanded="true" aria-controls="entries" aria-autocomplete="list" aria-label="搜索曲目" autocomplete="off">
