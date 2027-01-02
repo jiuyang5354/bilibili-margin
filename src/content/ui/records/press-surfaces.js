@@ -69,7 +69,7 @@ export function book(root,shared){
       clearcoatSpecularIndirect+=.048*windowImage(cameraPosition-world*vViewPosition,dir,lightYaw,5.);
      }
     `:''))
-   else if(id==='Film')m=new T.MeshPhysicalMaterial({iridescence:.84,iridescenceIOR:1.46,iridescenceThicknessRange:[260,421],clearcoat:.34})
+   else if(id==='Film')m=new T.MeshPhysicalMaterial({iridescence:.84,iridescenceIOR:1.46,iridescenceThicknessMinimum:260,iridescenceThicknessMaximum:421,clearcoat:.34})
    else if(id==='Binding'||id==='PaperEdge')m=new T.MeshStandardMaterial({roughness:.66,normalMap:maps.paper,normalScale:new T.Vector2(.8,-.8)})
    else if(surface(id,body))m=new T.MeshPhysicalMaterial({clearcoat:surface(id,body)[3]||0,clearcoatRoughness:.139})
    else throw new Error('Unmapped finish '+id)
