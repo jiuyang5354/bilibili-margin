@@ -34,6 +34,7 @@ import { createCommandPalette } from './command-palette';
 import { createContextMenu } from './context-menu';
 import { bindCardMenu } from './card-menu';
 import { mountCardPlayback } from './card-play';
+import { mountSwipe, type SwipeApi } from './swipe';
 import { createLaterDrawer } from './drawer';
 import { uiReducedMotion as reducedMotion } from '../motion';
 import { fadeTheme, ThemeWriter } from './theme-writer';
@@ -63,6 +64,7 @@ export class MarginApp {
   private bg = new BackgroundLayer();
   private bgStart = 0;
   private panel!: SettingsPanel;
+  private swipe!: SwipeApi;
   private fav!: Sheet;
   private foot: HTMLElement | null = null;
   private cardCache = new Map<Video, HTMLElement>();
@@ -83,6 +85,7 @@ export class MarginApp {
   private loading = false;
   /** 换一批进行中：按钮转圈，旧列表留在屏幕上等新一批就绪 */
   private refreshBtn: HTMLElement | null = null;
+  private swipeBtn: HTMLElement | null = null;
   /** 吸顶分类栏：换一批后滚到它吸住的位置，即视频区顶部 */
   private barEl: HTMLElement | null = null;
   /** 分类栏前的定位标记（不参与吸顶），用来算分类栏的流式位置 */
@@ -311,6 +314,7 @@ export class MarginApp {
     const palette = createCommandPalette([
       { id: 'refresh', title: '换一批推荐', cat: '操作', icon: ICONS.refresh, keys: ['刷新', 'refresh'], run: () => this.reload(true) },
       { id: 'rcmd', title: '看推荐', cat: '跳转', icon: ICONS.moments, keys: ['首页'], run: () => (this.app.querySelector('.tab[data-tab=rcmd]') as HTMLElement)?.click() },
+      { id: 'swipe', title: '刷视频', desc: '全屏竖滑推荐流，像短视频一样一条条刷', cat: '操作', icon: ICONS.play, keys: ['刷视频', '抖音', 'swipe', '短视频', '竖屏'], run: () => this.swipe.open() },
       { id: 'classic', title: '老片回顾', cat: '跳转', icon: ICONS.history, keys: ['老片', 'classic'], run: () => (this.app.querySelector('.tab[data-tab=classic]') as HTMLElement)?.click() },
       { id: 'popular', title: '看热门', cat: '跳转', icon: ICONS.heat, keys: ['popular', '排行'], run: () => (this.app.querySelector('.tab[data-tab=popular]') as HTMLElement)?.click() },
       { id: 'following', title: '看关注的 UP 的最新投稿', cat: '跳转', icon: ICONS.user, keys: ['关注', 'follow'], run: () => (this.app.querySelector('.tab[data-tab=following]') as HTMLElement)?.click() },
@@ -367,6 +371,7 @@ export class MarginApp {
     this.refreshBtn = refresh;
     // 上一批（评论区 K-aloy：习惯 biliplus 的首页回退）：换一批之后可以回到刚才那批，再点一次又回来
     this.backBtn = h('button', { class: 'ghost refresh back', type: 'button', title: '回到上一批', hidden: true, onclick: () => this.restore() }, icon(ICONS.back), h('span', {}, '上一批'));
+    this.swipeBtn = h('button', { class: 'ghost swipe-entry', type: 'button', title: '刷视频：全屏竖滑推荐流', onclick: () => this.swipe.open() }, icon(ICONS.play), h('span', {}, '刷视频'));
 
     // 推荐批次导航（v0.53）：左右箭头翻批，中间换一批；开启时占据分类栏原来的「换一批」位置
     this.batchPrev = h('button', { class: 'batch-btn', type: 'button', title: '上一批', 'aria-label': '上一批', onclick: () => this.showBatch(this.batchAt - 1) }, icon(ICONS.back)) as HTMLButtonElement;
@@ -382,7 +387,7 @@ export class MarginApp {
     const heroS = createHeroSearch(() => this.app);
     const hero = heroS.el;
     this.headEl = head.el; this.heroEl = hero;
-    const bar = h('div', { class: 'bar', 'data-tab': this.tab }, h('div', { class: 'eyebrow' }, h('span', {}, todayLabel()), h('span', { class: 'en' }, 'For You'), h('span', { class: 'no' }, issueNo())), h('div', { class: 'bar-row' }, tabs, h('div', { class: 'bar-acts' }, classicSources, rank, this.backBtn, refresh, this.batchBar)));
+    const bar = h('div', { class: 'bar', 'data-tab': this.tab }, h('div', { class: 'eyebrow' }, h('span', {}, todayLabel()), h('span', { class: 'en' }, 'For You'), h('span', { class: 'no' }, issueNo())), h('div', { class: 'bar-row' }, tabs, h('div', { class: 'bar-acts' }, classicSources, rank, this.swipeBtn, this.backBtn, refresh, this.batchBar)));
     this.barEl = bar;
 
     this.grid = h('section', { class: 'grid home-grid', 'aria-live': 'polite' });
@@ -425,6 +430,7 @@ export class MarginApp {
         else this.maybePreload();
       } else this.fillIfShort();
     };
+    this.swipe = mountSwipe(this.app, () => this.settings);
     mountCardPlayback(this.root, this.app, this.bg, resumeFeed);
     attachRecommendationFeedback(this.grid, this.app, this.recommendations, () => this.tab === 'rcmd' && !this.settings.appFeed);
     document.addEventListener('visibilitychange', resumeFeed);
