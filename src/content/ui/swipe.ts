@@ -9,9 +9,10 @@ import { appRecommended } from '../api/appfeed';
 import { RecommendationFeed, type Video } from '../api/feed';
 import { invalidateFollowStatus } from '../api/follow-status';
 import {
-  cachedView, coinExp, createFolder, dynReplies, dynReply, dynReplyLike, dynSubReplies, follow, spaceVideos,
-  swipeCoin, swipeDislike, swipeFavDeal, swipeFavFolders, swipeLike, swipePlayUrls, swipeRelation,
-  type Reply, type SwipeFavFolder, type SwipeView,
+  cachedView, coinExp, createFolder, dynReplies, dynReply, dynReplyLike, dynSubReplies, follow,
+  qnShortLabel, sendSwipeDanmaku, spaceVideos, swipeCoin, swipeDanmaku, swipeDislike, swipeFavDeal,
+  swipeFavFolders, swipeLike, swipePlayInfo, swipeRelation,
+  type Reply, type SwipeDanmakuItem, type SwipeFavFolder, type SwipePlayInfo, type SwipeQualityOption, type SwipeView,
 } from '../api/swipe';
 import { positiveId } from '../../shared/json';
 import type { Settings } from '../../shared/settings';
@@ -58,7 +59,316 @@ const PAUSE_ICON = '<path d="M8 5v14M16 5v14"/>';
 const VOLUME_ICON = '<path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M16.5 9a4 4 0 0 1 0 6"/>';
 const MUTE_ICON = '<path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M16 9l5 6M21 9l-5 6"/>';
 const FULLSCREEN_ICON = '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>';
+const EXIT_FULLSCREEN_ICON = '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>';
 const SOUND_ICON = '<path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M16.5 9a4 4 0 0 1 0 6"/>';
+const DM_STORAGE_KEY = 'margin:swipe-dm';
+const QN_STORAGE_KEY = 'margin:swipe-qn';
+/** 参考 BiliTerminal ShortVideoDanmakuPolicy：默认 6 行不重叠，防止短视频弹幕糊成一团 */
+const DM_MAX_LANES = 6;
+const DM_FIXED_LANES = 3;
+const DM_SCROLL_DURATION = 7.5;
+const DM_FIXED_DURATION = 3.8;
+const DM_MIN_GAP = 22;
+
+const readStoredBool = (key: string, fallback: boolean): boolean => {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : v !== '0'; } catch { return fallback; }
+};
+const writeStored = (key: string, val: string): void => {
+  try { localStorage.setItem(key, val); } catch { /* 忽略隐私模式写入失败 */ }
+};
+const readStoredQn = (): number => {
+  try { const n = Number(localStorage.getItem(QN_STORAGE_KEY)); return Number.isFinite(n) && n > 0 ? n : 80; } catch { return 80; }
+};
+
+interface ActiveDm {
+  item: SwipeDanmakuItem;
+  lane: number;
+  width: number;
+  x: number;
+  speed: number;
+  bornAt: number;
+  expireAt: number;
+}
+
+/**
+ * 轻量 Canvas 弹幕层（零 DOM 回流、单合成层）：
+ * - 播放暂停、弹幕关闭、层隐藏或无在飞弹幕时自动停止 rAF，零空闲消耗；
+ * - 滚动弹幕严格做泳道防追尾检测（最多 6 行），固定顶部/底部最多各 3 行。
+ */
+class SwipeDanmakuLayer {
+  readonly canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D | null;
+  private width = 0;
+  private height = 0;
+  private dpr = 1;
+  private list: SwipeDanmakuItem[] = [];
+  private cursor = 0;
+  private active: ActiveDm[] = [];
+  private topUntil = new Array<number>(DM_FIXED_LANES).fill(-1);
+  private botUntil = new Array<number>(DM_FIXED_LANES).fill(-1);
+  private laneLast: (ActiveDm | null)[] = new Array<ActiveDm | null>(DM_MAX_LANES).fill(null);
+  private raf = 0;
+  private lastVideoTime = -1;
+  private video: HTMLVideoElement | null = null;
+  private enabled = true;
+  private fontSize = 18;
+  private font = '600 18px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+  private laneHeight = 28;
+  private visible = false;
+
+  constructor() {
+    this.canvas = h('canvas', { class: 'sw-dm-canvas', 'aria-hidden': 'true' }) as HTMLCanvasElement;
+    this.ctx = this.canvas.getContext('2d');
+  }
+
+  resize(width: number, height: number): void {
+    const w = Math.max(0, Math.round(width));
+    const hPx = Math.max(0, Math.round(height));
+    if (!w || !hPx || (w === this.width && hPx === this.height)) return;
+    this.width = w;
+    this.height = hPx;
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.canvas.width = Math.round(w * this.dpr);
+    this.canvas.height = Math.round(hPx * this.dpr);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${hPx}px`;
+    this.fontSize = Math.round(Math.max(16, Math.min(22, hPx * 0.028)));
+    this.font = `600 ${this.fontSize}px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`;
+    this.laneHeight = Math.round(this.fontSize * 1.48);
+    if (this.ctx) {
+      this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      this.ctx.font = this.font;
+      this.ctx.textBaseline = 'top';
+      this.ctx.lineJoin = 'round';
+    }
+    this.paint();
+  }
+
+  setEnabled(on: boolean): void {
+    this.enabled = on;
+    this.canvas.hidden = !on;
+    if (!on) { this.stop(); this.clear(); }
+    else this.sync();
+  }
+
+  setVisible(on: boolean): void {
+    this.visible = on;
+    if (!on) { this.stop(); this.clear(); }
+    else this.sync();
+  }
+
+  bind(video: HTMLVideoElement | null, items: SwipeDanmakuItem[]): void {
+    this.stop();
+    this.video = video;
+    this.list = items;
+    this.resetAt(video?.currentTime || 0);
+    this.sync();
+  }
+
+  setItems(items: SwipeDanmakuItem[]): void {
+    this.list = items;
+    this.resetAt(this.video?.currentTime || 0);
+    this.sync();
+  }
+
+  inject(item: SwipeDanmakuItem): void {
+    let lo = 0, hi = this.list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.list[mid].time <= item.time) lo = mid + 1; else hi = mid;
+    }
+    this.list = [...this.list.slice(0, lo), item, ...this.list.slice(lo)];
+    if (this.cursor >= lo) this.cursor++;
+    if (this.enabled && this.visible) {
+      this.spawn(item, this.video?.currentTime ?? item.time, true);
+      this.paint();
+      this.sync();
+    }
+  }
+
+  resetAt(time: number): void {
+    this.active = [];
+    this.laneLast.fill(null);
+    this.topUntil.fill(-1);
+    this.botUntil.fill(-1);
+    this.lastVideoTime = time;
+    // 二分定位到 time - 0.15s 附近
+    const target = Math.max(0, time - 0.15);
+    let lo = 0, hi = this.list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.list[mid].time < target) lo = mid + 1; else hi = mid;
+    }
+    this.cursor = lo;
+    this.clearCanvas();
+  }
+
+  sync(): void {
+    if (!this.enabled || !this.visible || !this.video || !this.list.length) {
+      this.stop();
+      if (!this.enabled || !this.visible) this.clear();
+      return;
+    }
+    if (this.video.paused || this.video.ended) {
+      this.stop();
+      return;
+    }
+    if (!this.raf) this.raf = requestAnimationFrame(this.tick);
+  }
+
+  stop(): void {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  }
+
+  clear(): void {
+    this.active = [];
+    this.laneLast.fill(null);
+    this.topUntil.fill(-1);
+    this.botUntil.fill(-1);
+    this.clearCanvas();
+  }
+
+  private clearCanvas(): void {
+    if (this.ctx && this.width && this.height) this.ctx.clearRect(0, 0, this.width, this.height);
+  }
+
+  private spawn(item: SwipeDanmakuItem, now: number, force = false): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.width || !this.height) return;
+    ctx.font = this.font;
+    const w = Math.ceil(ctx.measureText(item.text).width);
+    if (item.mode === 1) {
+      const speed = (this.width + w) / DM_SCROLL_DURATION;
+      let lane = -1;
+      for (let i = 0; i < DM_MAX_LANES; i++) {
+        const prev = this.laneLast[i];
+        if (!prev) { lane = i; break; }
+        const prevRight = prev.x + prev.width;
+        if (prevRight + DM_MIN_GAP > this.width) continue;
+        // 防追尾：新弹幕不能在前一条离开左边界前追上它
+        const prevLeftAt = prev.expireAt;
+        const catchTime = prev.speed < speed ? (this.width - prevRight) / (speed - prev.speed) : Infinity;
+        if (now + catchTime < prevLeftAt) continue;
+        lane = i;
+        break;
+      }
+      if (lane < 0) {
+        if (!force) return;
+        lane = 0;
+      }
+      const dm: ActiveDm = { item, lane, width: w, x: this.width, speed, bornAt: now, expireAt: now + DM_SCROLL_DURATION };
+      this.active.push(dm);
+      this.laneLast[lane] = dm;
+    } else {
+      const pool = item.mode === 5 ? this.topUntil : this.botUntil;
+      let lane = -1;
+      for (let i = 0; i < DM_FIXED_LANES; i++) {
+        if (pool[i] <= now) { lane = i; break; }
+      }
+      if (lane < 0) {
+        if (!force) return;
+        lane = 0;
+      }
+      pool[lane] = now + DM_FIXED_DURATION;
+      this.active.push({
+        item,
+        lane,
+        width: w,
+        x: Math.round((this.width - w) / 2),
+        speed: 0,
+        bornAt: now,
+        expireAt: now + DM_FIXED_DURATION,
+      });
+    }
+  }
+
+  private tick = (): void => {
+    this.raf = 0;
+    if (!this.enabled || !this.visible || !this.video) return;
+    const vid = this.video;
+    if (vid.paused || vid.ended) return;
+    const now = vid.currentTime;
+    // 检测拖动进度条 / 循环回放：时间突变超过 1.2s 或倒退，清空后重新定位游标
+    if (now < this.lastVideoTime - 0.3 || now > this.lastVideoTime + 1.5) {
+      this.resetAt(now);
+    }
+    this.lastVideoTime = now;
+
+    // 发射当前时间点前到达的弹幕（单帧最多处理 12 条防卡顿）
+    let spawned = 0;
+    while (this.cursor < this.list.length && this.list[this.cursor].time <= now && spawned < 12) {
+      const item = this.list[this.cursor++];
+      if (now - item.time <= 1.2) { this.spawn(item, now); spawned++; }
+    }
+
+    // 更新位置并回收过期弹幕
+    let write = 0;
+    for (let i = 0; i < this.active.length; i++) {
+      const dm = this.active[i];
+      if (now >= dm.expireAt) {
+        if (dm.item.mode === 1 && this.laneLast[dm.lane] === dm) this.laneLast[dm.lane] = null;
+        continue;
+      }
+      if (dm.item.mode === 1) {
+        dm.x = this.width - (now - dm.bornAt) * dm.speed;
+      }
+      this.active[write++] = dm;
+    }
+    this.active.length = write;
+
+    this.paint();
+    if (this.active.length > 0 || this.cursor < this.list.length) {
+      this.raf = requestAnimationFrame(this.tick);
+    }
+  };
+
+  private paint(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.width || !this.height) return;
+    ctx.clearRect(0, 0, this.width, this.height);
+    if (!this.active.length) return;
+    ctx.font = this.font;
+    ctx.textBaseline = 'top';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.68)';
+    const topBase = Math.round(Math.max(58, this.height * 0.08));
+    const botBase = Math.round(this.height - Math.max(150, this.height * 0.24));
+    for (let i = 0; i < this.active.length; i++) {
+      const dm = this.active[i];
+      const y = dm.item.mode === 4
+        ? botBase - dm.lane * this.laneHeight
+        : topBase + dm.lane * this.laneHeight;
+      if (y < 0 || y > this.height - this.fontSize) continue;
+      if (dm.item.self) {
+        ctx.save();
+        ctx.strokeStyle = '#fb7299';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(dm.x - 4, y - 2, dm.width + 8, this.fontSize + 6);
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.68)';
+        ctx.lineWidth = 3;
+      }
+      ctx.strokeText(dm.item.text, dm.x, y);
+      ctx.fillStyle = dm.item.color || '#ffffff';
+      ctx.fillText(dm.item.text, dm.x, y);
+    }
+  }
+}
+/** 刷视频右侧互动栏与投币弹窗专用实心图标（参考 B 站原站样式，纯填充无描边，避免影响其他页面的线性图标） */
+const SWIPE_LIKE_ICON = '<g fill="currentColor" stroke="none">'
+  + '<rect x="2.6" y="10.2" width="3.1" height="10.3" rx="1.4"/>'
+  + '<path d="M7.35 10.65a1.5 1.5 0 0 1 .44-1.06l3.48-3.52 1.18-2.25a1.48 1.48 0 0 1 2.75.2c.24.64.23 1.35-.02 1.99L14.08 9h5.02c1.42 0 2.5 1.29 2.24 2.69l-1.22 6.45A2.75 2.75 0 0 1 17.42 20.5H9.2a1.85 1.85 0 0 1-1.85-1.85v-8Z"/>'
+  + '</g>';
+const SWIPE_COIN_ICON = '<g fill="currentColor" stroke="none">'
+  + '<path fill-rule="evenodd" d="M12 2.1a9.9 9.9 0 1 0 0 19.8 9.9 9.9 0 1 0 0-19.8Z'
+  + ' M8.3 6.3h7.4a.9.9 0 0 1 0 1.8h-7.4a.9.9 0 0 1 0-1.8Z'
+  + ' M6.95 16.5a.9.9 0 0 0 1.8 0v-2.2a3.25 3.25 0 0 1 2.35-3.12v5.72a.9.9 0 0 0 1.8 0v-5.72a3.25 3.25 0 0 1 2.35 3.12v2.2a.9.9 0 0 0 1.8 0v-2.2a5.05 5.05 0 0 0-10.1 0v2.2Z"/>'
+  + '</g>';
+const SWIPE_FAV_ICON = '<g fill="currentColor" stroke="none">'
+  + '<path d="M11.24 3.50 Q12.00 2.10 12.76 3.50 L14.48 6.65 Q15.17 7.93 16.61 8.20 L20.13 8.86 Q21.70 9.15 20.61 10.30 L18.14 12.91 Q17.14 13.97 17.32 15.42 L17.79 18.97 Q18.00 20.55 16.56 19.87 L13.32 18.33 Q12.00 17.70 10.68 18.33 L7.44 19.87 Q6.00 20.55 6.21 18.97 L6.68 15.42 Q6.86 13.97 5.86 12.91 L3.39 10.30 Q2.30 9.15 3.87 8.86 L7.39 8.20 Q8.83 7.93 9.52 6.65 Z"/>'
+  + '</g>';
 
 type PanelTab = 'comments' | 'works' | 'related';
 const TABS: [PanelTab, string][] = [['comments', '评论'], ['works', 'TA的作品'], ['related', '相关推荐']];
@@ -69,6 +379,8 @@ interface Slide {
   item: Video;
   el: HTMLElement;
   video: HTMLVideoElement;
+  audio: HTMLAudioElement;
+  mode: 'durl' | 'dash';
   backdrop: HTMLElement;
   face: HTMLImageElement;
   followBtn: HTMLButtonElement;
@@ -94,6 +406,17 @@ interface Slide {
   counts: { like: number; coin: number; fav: number; share: number; reply: number };
   urls: string[];
   urlIndex: number;
+  audioUrls: string[];
+  audioUrlIndex: number;
+  dashFallbackTried: boolean;
+  bufHold: 'none' | 'video' | 'audio';
+  wantPlay: boolean;
+  loadingQualities: boolean;
+  quality: number;
+  qualities: SwipeQualityOption[];
+  dmItems: SwipeDanmakuItem[];
+  dmLoaded: boolean;
+  dmLoading: boolean;
   token: number;
   busy: boolean;
   failed: boolean;
@@ -139,8 +462,18 @@ class SwipeFeed {
   private progressEl: HTMLElement; private progressFill: HTMLElement;
   private autoBtn: HTMLButtonElement;
   private cleanBtn: HTMLButtonElement;
+  private dmBtn: HTMLButtonElement;
+  private dmSendToggle: HTMLButtonElement;
+  private dmCompose: HTMLElement;
+  private dmInput: HTMLInputElement;
+  private dmSendBtn: HTMLButtonElement;
+  private dmLayer: SwipeDanmakuLayer;
+  private qnBtn: HTMLButtonElement;
+  private qnMenu: HTMLElement;
+  private qnWrap: HTMLElement;
   private speedBtn: HTMLButtonElement;
   private muteBtn: HTMLButtonElement; private muteIcons: HTMLElement[] = [];
+  private fsBtn: HTMLButtonElement; private fsIcons: HTMLElement[] = [];
   private soundHint: HTMLButtonElement;
   private cleanExit: HTMLButtonElement;
 
@@ -149,9 +482,14 @@ class SwipeFeed {
   private panelTab: PanelTab = 'comments';
   private clean = false;
   private autoNext = true;
+  private dmEnabled = readStoredBool(DM_STORAGE_KEY, true);
+  private preferredQn = readStoredQn();
   private speed = 1;
   private muted = false;
   private soundHintOn = false;
+  private isFullscreen = false;
+  private stageH = 900;
+  private authInfo: { isLogin: boolean; vip: boolean } = { isLogin: false, vip: false };
 
   private items: Video[] = [];
   private slides: Slide[] = [];
@@ -171,6 +509,11 @@ class SwipeFeed {
   private wheelAccum = 0;
   private wheelTimer = 0;
   private wheelQuietUntil = 0;
+  private wheelLocked = false;
+  private wheelUnlockTimer = 0;
+  private wheelLastDir = 0;
+  private wheelLastAbsDy = 0;
+  private wheelLastAt = 0;
   private suppressClickUntil = 0;
   private modal: HTMLElement | null = null;
   private modalReturn: HTMLElement | null = null;
@@ -208,14 +551,26 @@ class SwipeFeed {
     this.progressEl = h('div', { class: 'sw-progress', role: 'slider', 'aria-label': '播放进度', tabindex: 0 }, this.progressFill);
     this.autoBtn = h('button', { class: 'sw-toggle sw-auto', type: 'button', title: '播完自动播放下一条', 'aria-pressed': 'true', onclick: () => { this.autoNext = !this.autoNext; this.syncControls(); } }, '连播') as HTMLButtonElement;
     this.cleanBtn = h('button', { class: 'sw-toggle sw-clean-btn', type: 'button', title: '隐藏界面（C）', 'aria-pressed': 'false', onclick: () => this.setClean(!this.clean) }, '清屏') as HTMLButtonElement;
+    this.dmBtn = h('button', { class: 'sw-toggle sw-dm-btn', type: 'button', title: '开关弹幕（D）', 'aria-pressed': String(this.dmEnabled), onclick: () => this.setDmEnabled(!this.dmEnabled) }, '弹幕') as HTMLButtonElement;
+    this.dmSendToggle = h('button', { class: 'sw-toggle sw-dm-write-btn', type: 'button', title: '发送弹幕', 'aria-pressed': 'false', onclick: () => this.toggleDmComposer() }, '发弹幕') as HTMLButtonElement;
+    this.dmInput = h('input', { class: 'sw-dm-input', type: 'text', maxlength: 100, placeholder: '发一条友善的弹幕…（Enter 发送）', 'aria-label': '发送弹幕' }) as HTMLInputElement;
+    this.dmSendBtn = h('button', { class: 'sw-dm-send', type: 'submit' }, '发送') as HTMLButtonElement;
+    this.dmCompose = h('form', { class: 'sw-dm-compose', hidden: true, onsubmit: (e: Event) => { e.preventDefault(); void this.submitDanmaku(); } }, this.dmInput, this.dmSendBtn);
+    this.dmLayer = new SwipeDanmakuLayer();
+    this.dmLayer.setEnabled(this.dmEnabled);
+    this.qnBtn = h('button', { class: 'sw-toggle sw-qn-btn', type: 'button', title: '切换清晰度', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: (e: Event) => { e.stopPropagation(); this.toggleQnMenu(); } }, qnShortLabel(this.preferredQn)) as HTMLButtonElement;
+    this.qnMenu = h('div', { class: 'sw-qn-menu', role: 'menu', hidden: true });
+    this.qnMenu.addEventListener('click', (e) => e.stopPropagation());
+    this.qnWrap = h('div', { class: 'sw-qn-wrap' }, this.qnBtn, this.qnMenu);
     this.speedBtn = h('button', { class: 'sw-toggle sw-speed-btn', type: 'button', title: '切换倍速', onclick: () => this.cycleSpeed() }, '倍速 1x') as HTMLButtonElement;
     this.muteBtn = h('button', { class: 'sw-ctl sw-mute-btn', type: 'button', title: '静音 / 声音（M）', 'aria-label': '静音 / 声音', onclick: () => this.setMuted(!this.muted) }) as HTMLButtonElement;
     const volOn = h('span', {}, icon(VOLUME_ICON)); const volOff = h('span', {}, icon(MUTE_ICON));
     this.muteBtn.append(volOn, volOff); this.muteIcons = [volOn, volOff];
-    const bottom = h('div', { class: 'sw-bottom' }, this.progressEl,
-      h('div', { class: 'sw-bar' }, this.playBtn, this.timeEl, h('span', { class: 'sw-flex' }), this.autoBtn, this.cleanBtn, this.speedBtn, this.muteBtn,
-        h('button', { class: 'sw-ctl sw-fs-btn', type: 'button', title: '全屏', 'aria-label': '全屏', onclick: () => void this.toggleFullscreen() }, icon(FULLSCREEN_ICON)),
-      ),
+    this.fsBtn = h('button', { class: 'sw-ctl sw-fs-btn', type: 'button', title: '全屏', 'aria-label': '全屏', 'aria-pressed': 'false', onclick: () => void this.toggleFullscreen() }) as HTMLButtonElement;
+    const fsEnter = h('span', {}, icon(FULLSCREEN_ICON)); const fsExit = h('span', {}, icon(EXIT_FULLSCREEN_ICON)); fsExit.hidden = true;
+    this.fsBtn.append(fsEnter, fsExit); this.fsIcons = [fsEnter, fsExit];
+    const bottom = h('div', { class: 'sw-bottom' }, this.dmCompose, this.progressEl,
+      h('div', { class: 'sw-bar' }, this.playBtn, this.timeEl, h('span', { class: 'sw-flex' }), this.dmBtn, this.dmSendToggle, this.autoBtn, this.cleanBtn, this.qnWrap, this.speedBtn, this.muteBtn, this.fsBtn),
     );
 
     this.cleanExit = h('button', { class: 'sw-clean-exit', type: 'button', hidden: true, onclick: () => this.setClean(false) }, '退出清屏');
@@ -225,7 +580,7 @@ class SwipeFeed {
       h('button', { class: 'sw-arrow down', type: 'button', title: '下一条（↓）', 'aria-label': '下一条', onclick: () => this.go(this.cur + 1) }, icon(ICONS.chevronDown)),
     );
 
-    this.main = h('div', { class: 'sw-main' }, this.stage, top, arrows, bottom, this.cleanExit);
+    this.main = h('div', { class: 'sw-main' }, this.stage, this.dmLayer.canvas, top, arrows, bottom, this.cleanExit);
 
     // 右侧面板
     const tabBar = h('div', { class: 'sw-panel-tabs', role: 'tablist' });
@@ -240,7 +595,7 @@ class SwipeFeed {
       this.panelBody,
     );
 
-    this.el = h('div', { class: 'sw-overlay', hidden: true, tabindex: -1, 'data-open': 'false', 'data-panel': 'closed', 'data-clean': 'false', 'data-muted': 'false', 'data-animating': 'false' },
+    this.el = h('div', { class: 'sw-overlay', hidden: true, tabindex: -1, 'data-open': 'false', 'data-panel': 'closed', 'data-clean': 'false', 'data-muted': 'false', 'data-animating': 'false', 'data-fullscreen': 'false' },
       this.styleEl, this.main, this.panel);
     this.el.inert = true;
 
@@ -254,40 +609,64 @@ class SwipeFeed {
     el.addEventListener('click', (event) => {
       const target = event.target as Element | null;
       if (!target?.closest?.('.sw-more-btn, .sw-menu')) this.closeMenus();
+      if (!target?.closest?.('.sw-qn-wrap')) this.closeQnMenu();
     });
     el.addEventListener('keydown', (event) => this.onKey(event));
+    document.addEventListener('fullscreenchange', this.onFullscreenChange);
 
-    // 滚轮：先跟手预览一小段（像原生滚动一样连贯），累计超过阈值就吸附到相邻一条；停止滚动则回弹
+    // 滚轮 / 触摸板：一次手势严格只切换一条（解决微滚或触控板惯性一次连跳多条）
     this.stage.addEventListener('wheel', (event) => {
       if (!this.openFlag || event.ctrlKey || this.modal) return;
       const target = event.target as Element | null;
-      if (target?.closest?.('.sw-menu')) return;
+      if (target?.closest?.('.sw-menu, .sw-qn-menu')) return;
       event.preventDefault();
       if (this.cur < 0) return;
-      const H = this.stage.clientHeight || 1;
+      const H = this.stageH || this.stage.clientHeight || 1;
       const dy = event.deltaMode === 1 ? event.deltaY * 32 : event.deltaMode === 2 ? event.deltaY * H : event.deltaY;
-      if (Math.abs(dy) < 1) return;
+      const absDy = Math.abs(dy);
+      if (absDy < 1) return;
+      const dir = Math.sign(dy);
       const now = performance.now();
+      const gap = now - this.wheelLastAt;
+      const prevAbs = this.wheelLastAbsDy;
+      this.wheelLastAt = now;
+      this.wheelLastAbsDy = absDy;
+
+      // 只要还在持续收到滚动事件（含惯性尾巴），就不断延后解锁定时器，保证单次甩动不会连跳多条
+      clearTimeout(this.wheelUnlockTimer);
+      this.wheelUnlockTimer = window.setTimeout(() => {
+        this.wheelUnlockTimer = 0;
+        this.wheelLocked = false;
+        this.wheelLastAbsDy = 0;
+      }, 260);
+
+      if (this.wheelLocked) {
+        const reversed = dir !== this.wheelLastDir && absDy >= 12;
+        const freshFlick = !this.animFrame && now >= this.wheelQuietUntil && gap > 80 && absDy > Math.max(40, prevAbs * 2.5);
+        if (!reversed && !freshFlick) return;
+        this.wheelLocked = false;
+      }
       if (this.animFrame || now < this.wheelQuietUntil) return;
-      if (this.wheelAccum && Math.sign(this.wheelAccum) !== Math.sign(dy)) this.wheelAccum = 0;
+      if (this.wheelAccum && Math.sign(this.wheelAccum) !== dir) this.wheelAccum = 0;
       this.wheelAccum += dy;
       clearTimeout(this.wheelTimer);
-      const threshold = Math.max(36, Math.min(100, H * 0.08));
+      const threshold = Math.max(75, Math.min(98, H * 0.1));
       if (Math.abs(this.wheelAccum) >= threshold) {
-        const dir = this.wheelAccum > 0 ? 1 : -1;
         this.wheelAccum = 0;
+        this.wheelLocked = true;
+        this.wheelLastDir = dir;
         if (this.cur + dir < 0) this.animateTo(this.cur);
         else this.go(this.cur + dir);
         return;
       }
-      this.pos = this.cur + Math.max(-0.32, Math.min(0.32, this.wheelAccum / H));
+      this.pos = this.cur + Math.max(-0.28, Math.min(0.28, this.wheelAccum / H));
       this.applyPos();
       this.wheelTimer = window.setTimeout(() => {
         this.wheelTimer = 0;
         if (this.animFrame || !this.wheelAccum || !this.openFlag) return;
         this.wheelAccum = 0;
         if (this.cur >= 0) this.animateTo(this.cur);
-      }, 140);
+      }, 150);
     }, { passive: false });
 
     // 拖拽 / 触摸：指针拖动轨道，松手按位移与速度吸附上一条或下一条
@@ -309,7 +688,7 @@ class SwipeFeed {
         this.stage.classList.add('dragging');
         try { this.stage.setPointerCapture(event.pointerId); } catch { /* 忽略 */ }
       }
-      const H = this.stage.clientHeight || 1;
+      const H = this.stageH || this.stage.clientHeight || 1;
       const now = performance.now();
       const dt = Math.max(1, now - drag.lastT);
       drag.v = (event.clientY - drag.lastY) / dt;
@@ -324,7 +703,7 @@ class SwipeFeed {
       this.stage.classList.remove('dragging');
       this.suppressClickUntil = performance.now() + 90;
       try { this.stage.releasePointerCapture(event.pointerId); } catch { /* 已释放 */ }
-      const H = this.stage.clientHeight || 1;
+      const H = this.stageH || this.stage.clientHeight || 1;
       const dy = event.clientY - d.y;
       const threshold = H * 0.16;
       let dir = 0;
@@ -342,11 +721,11 @@ class SwipeFeed {
     const seek = (clientX: number) => {
       const s = this.slides[this.cur];
       const vid = s?.video;
-      if (!vid || !Number.isFinite(vid.duration) || vid.duration <= 0) return;
+      if (!s || !vid || !Number.isFinite(vid.duration) || vid.duration <= 0) return;
       const rect = this.progressEl.getBoundingClientRect();
       if (!rect.width) return;
       const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-      vid.currentTime = ratio * vid.duration;
+      this.seekSlide(s, ratio * vid.duration);
       this.syncTime();
     };
     this.progressEl.addEventListener('pointerdown', (event) => {
@@ -358,20 +737,40 @@ class SwipeFeed {
     this.progressEl.addEventListener('pointercancel', endDrag);
     this.progressEl.addEventListener('keydown', (event) => {
       const s = this.slides[this.cur]; const vid = s?.video;
-      if (!vid || !Number.isFinite(vid.duration)) return;
+      if (!s || !vid || !Number.isFinite(vid.duration)) return;
       if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
         event.preventDefault(); event.stopPropagation();
-        vid.currentTime = Math.min(vid.duration, Math.max(0, vid.currentTime + (event.key === 'ArrowRight' ? 5 : -5)));
+        this.seekSlide(s, Math.min(vid.duration, Math.max(0, vid.currentTime + (event.key === 'ArrowRight' ? 5 : -5))));
       }
     });
 
-    // 窗口尺寸变化：位移用百分比，重绘一次即可
-    this.resizeObserver = new ResizeObserver(() => {
+    // 窗口尺寸变化：缓存高度避免热路径同步布局读取，同步弹幕画布尺寸
+    this.resizeObserver = new ResizeObserver((entries) => {
+      const box = entries[0]?.contentRect;
+      if (box && box.height > 0) {
+        this.stageH = box.height;
+        this.dmLayer.resize(box.width, box.height);
+      }
       if (!this.openFlag) return;
       this.applyPos();
     });
     this.resizeObserver.observe(this.stage);
   }
+
+  private isElFullscreen(): boolean {
+    const root = this.el.getRootNode() as Document | ShadowRoot;
+    const rootFs = 'fullscreenElement' in root ? root.fullscreenElement : null;
+    if (rootFs === this.el) return true;
+    const docFs = document.fullscreenElement;
+    if (!docFs) return false;
+    return docFs === this.el || (root instanceof ShadowRoot && docFs === root.host);
+  }
+
+  private onFullscreenChange = (): void => {
+    this.isFullscreen = this.isElFullscreen();
+    this.el.dataset.fullscreen = String(this.isFullscreen);
+    this.syncControls();
+  };
 
   /** 面板重渲染、移除当前条之后焦点可能掉回 body：在捕获阶段兜底，层内按键仍由 el 上的 onKey 处理 */
   private onDocKey = (event: KeyboardEvent): void => {
@@ -402,13 +801,17 @@ class SwipeFeed {
     } else if (event.key === 'Escape') {
       if (document.fullscreenElement) return;
       event.preventDefault(); event.stopPropagation();
-      if (this.clean) this.setClean(false);
+      if (!this.dmCompose.hidden) this.toggleDmComposer(false);
+      else if (!this.qnMenu.hidden) this.closeQnMenu();
+      else if (this.clean) this.setClean(false);
       else if (this.panelOpen) this.closePanel();
       else this.close();
     } else if (event.key === 'm' || event.key === 'M') {
       this.setMuted(!this.muted);
     } else if (event.key === 'c' || event.key === 'C') {
       this.setClean(!this.clean);
+    } else if (event.key === 'd' || event.key === 'D') {
+      this.setDmEnabled(!this.dmEnabled);
     }
   }
 
@@ -424,13 +827,19 @@ class SwipeFeed {
     this.releaseFocus = containModalFocus(this.el, this.el, () => this.close());
     document.addEventListener('keydown', this.onDocKey, true);
     this.el.focus({ preventScroll: true });
+    this.dmLayer.resize(this.stage.clientWidth, this.stage.clientHeight);
+    this.dmLayer.setVisible(true);
+    this.stageH = this.stage.clientHeight || this.stageH;
+    this.onFullscreenChange();
     this.syncControls();
+    void nav().then((n) => { this.authInfo = { isLogin: !!n.isLogin, vip: Number(n.vipStatus) === 1 }; }).catch(() => { /* 忽略 */ });
     if (!this.items.length && !this.loading) await this.loadMore();
     if (!this.openFlag) return;
     if (!this.items.length) { this.updateEnd(); return; }
     const target = this.cur >= 0 && this.cur < this.items.length ? this.cur : 0;
     this.cancelAnim();
     clearTimeout(this.wheelTimer); this.wheelTimer = 0; this.wheelAccum = 0; this.wheelQuietUntil = 0;
+    clearTimeout(this.wheelUnlockTimer); this.wheelUnlockTimer = 0; this.wheelLocked = false; this.wheelLastAbsDy = 0;
     this.pos = target; this.applyPos();
     this.go(target, true);
   }
@@ -440,9 +849,14 @@ class SwipeFeed {
     this.openFlag = false;
     this.gen++;
     clearTimeout(this.wheelTimer); this.wheelTimer = 0; this.wheelAccum = 0;
+    clearTimeout(this.wheelUnlockTimer); this.wheelUnlockTimer = 0; this.wheelLocked = false; this.wheelLastAbsDy = 0;
     this.cancelAnim();
-    // 所有条目的视频都要停：不只是当前条（预取/正在激活的下一条、以及异步取完播放地址的请求也可能在关闭后才开始播）
-    for (const s of this.slides) { try { s.video.pause(); } catch { /* 忽略 */ } }
+    this.dmLayer.setVisible(false);
+    this.toggleDmComposer(false);
+    this.closeQnMenu();
+    // 所有条目的音视频都要停：不只是当前条（预取/正在激活的下一条、以及异步取完播放地址的请求也可能在关闭后才开始播）
+    for (const s of this.slides) this.pauseSlide(s);
+    if (this.isElFullscreen()) { void document.exitFullscreen().catch(() => { /* 忽略 */ }); }
     this.stage.classList.remove('dragging');
     this.closeModal();
     this.closeMenus();
@@ -462,8 +876,10 @@ class SwipeFeed {
     this.close();
     this.abort.abort();
     this.cancelAnim();
+    this.dmLayer.stop();
+    document.removeEventListener('fullscreenchange', this.onFullscreenChange);
     this.resizeObserver.disconnect();
-    for (const s of this.slides) { try { s.video.pause(); s.video.removeAttribute('src'); s.video.load(); } catch { /* 忽略 */ } }
+    for (const s of this.slides) this.unloadSlide(s);
     this.el.remove();
   }
 
@@ -585,8 +1001,8 @@ class SwipeFeed {
   private onAnimEnd(): void {
     this.animFrame = 0;
     this.el.dataset.animating = 'false';
-    // 动画刚结束时忽略滚轮惯性余量，避免触摸板惯性一次滑过两条
-    this.wheelQuietUntil = performance.now() + 160;
+    // 动画刚结束时留出短静默窗，配合 wheelLocked 双重防止触控板惯性连跳
+    this.wheelQuietUntil = performance.now() + 200;
     this.wheelAccum = 0;
   }
 
@@ -616,23 +1032,41 @@ class SwipeFeed {
     if (this.cur >= 0 && this.cur !== i) {
       const prev = this.slides[this.cur] as Slide | undefined;
       if (prev) {
-        prev.video.pause();
+        this.pauseSlide(prev);
         prev.el.classList.remove('active');
         prev.menu.hidden = true;
       }
     }
     this.cur = i;
     slide.el.classList.add('active');
+    this.syncWindow(i);
+    this.closeQnMenu();
     const item = slide.item;
     try { (this.usesApp() ? this.directRec : this.rec).expose?.(item); } catch { /* 忽略 */ }
     try { if (!this.usesApp()) this.rec.click?.(item); } catch { /* 忽略 */ }
     this.updateCounter();
     this.syncControls();
     this.loadMeta(slide);
+    this.dmLayer.bind(slide.video, slide.dmItems);
     void this.playSlide(slide);
-    void this.prefetch(i + 1);
     this.ensureAhead(i + 1);
     if (this.panelOpen && this.panelTab !== 'related') this.renderPanel();
+  }
+
+  /**
+   * 窗口化回收（参考 BiliTerminal trimPlayedWindow）：
+   * - 仅对当前 ±1 条保留毛玻璃背景（data-near="true"），大幅降低 GPU 合成开销；
+   * - 对距离当前 >2 条的视频释放 src 与解码缓冲区，避免长时间刷视频内存持续上涨。
+   */
+  private syncWindow(cur: number): void {
+    for (let idx = 0; idx < this.slides.length; idx++) {
+      const s = this.slides[idx];
+      const dist = Math.abs(idx - cur);
+      s.el.dataset.near = dist <= 1 ? 'true' : 'false';
+      if (dist > 2 && (s.video.getAttribute('src') || s.audio.getAttribute('src'))) {
+        this.unloadSlide(s);
+      }
+    }
   }
   /** App 推荐没有 RecommendationFeed 实例，这里占位让 expose/click 调用保持统一 */
   private get directRec(): { expose?: (v: Video) => void } { return {}; }
@@ -694,9 +1128,129 @@ class SwipeFeed {
     slide.followBtn.replaceChildren(icon(slide.followed ? ICONS.check : ICONS.plus));
   }
 
+  private pauseSlide(slide: Slide): void {
+    slide.wantPlay = false;
+    slide.bufHold = 'none';
+    try { slide.video.pause(); } catch { /* 忽略 */ }
+    try { slide.audio.pause(); } catch { /* 忽略 */ }
+  }
+
+  private unloadSlide(slide: Slide): void {
+    this.pauseSlide(slide);
+    try { slide.video.removeAttribute('src'); slide.video.load(); } catch { /* 忽略 */ }
+    try { slide.audio.removeAttribute('src'); slide.audio.load(); } catch { /* 忽略 */ }
+  }
+
+  private isDash(slide: Slide): boolean {
+    return slide.mode === 'dash' && slide.audioUrls.length > 0;
+  }
+
+  private applySlideInfo(slide: Slide, info: SwipePlayInfo, preserveHigherQualities = false): void {
+    slide.mode = info.mode;
+    slide.urls = info.urls;
+    slide.urlIndex = 0;
+    slide.audioUrls = info.audioUrls;
+    slide.audioUrlIndex = 0;
+    slide.quality = info.quality;
+    if (preserveHigherQualities && slide.qualities.some((q) => q.qn >= 80) && !info.options.some((q) => q.qn >= 80)) {
+      return;
+    }
+    slide.qualities = info.options;
+  }
+
+  private attachSlideMedia(slide: Slide, preload: 'auto' | 'metadata'): void {
+    const v = slide.video;
+    const a = slide.audio;
+    v.src = slide.urls[slide.urlIndex] || slide.urls[0];
+    v.preload = preload;
+    v.playbackRate = this.speed;
+    if (this.isDash(slide)) {
+      v.muted = true;
+      a.src = slide.audioUrls[slide.audioUrlIndex] || slide.audioUrls[0];
+      a.preload = preload;
+      a.muted = this.muted;
+      a.playbackRate = this.speed;
+      a.load();
+    } else {
+      if (a.getAttribute('src')) {
+        try { a.pause(); a.removeAttribute('src'); a.load(); } catch { /* 忽略 */ }
+      }
+      v.muted = this.muted;
+    }
+    v.load();
+  }
+
+  private syncSlideMute(slide: Slide): void {
+    if (this.isDash(slide)) {
+      slide.video.muted = true;
+      slide.audio.muted = this.muted;
+    } else {
+      slide.video.muted = this.muted;
+    }
+  }
+
+  private seekSlide(slide: Slide, time: number): void {
+    slide.video.currentTime = time;
+    if (this.isDash(slide) && slide.audio.getAttribute('src')) {
+      try { slide.audio.currentTime = time; } catch { /* 音频未就绪时由 seeked/timeupdate 对齐 */ }
+    }
+  }
+
+  /** DASH 双流漂移微调：以音频为主时钟，轻微偏差调速追赶、较大偏差直接校准视频帧（避免音频爆音） */
+  private syncDashDrift(slide: Slide): void {
+    if (!this.isDash(slide) || slide.video.paused || slide.audio.paused) return;
+    const drift = slide.video.currentTime - slide.audio.currentTime;
+    const abs = Math.abs(drift);
+    if (abs > 0.35 && Number.isFinite(slide.audio.currentTime)) {
+      slide.video.currentTime = slide.audio.currentTime;
+      if (slide.video.playbackRate !== this.speed) slide.video.playbackRate = this.speed;
+    } else if (abs > 0.08) {
+      const targetRate = this.speed * (drift > 0 ? 0.96 : 1.04);
+      if (Math.abs(slide.video.playbackRate - targetRate) > 0.005) slide.video.playbackRate = targetRate;
+    } else if (abs < 0.04 && slide.video.playbackRate !== this.speed) {
+      slide.video.playbackRate = this.speed;
+    }
+  }
+
+  private async fallbackDashToDurl(slide: Slide): Promise<void> {
+    if (slide.dashFallbackTried) return;
+    slide.dashFallbackTried = true;
+    const cid = slide.view?.cid || slide.item.cid || 0;
+    if (!positiveId(cid)) return;
+    const keepTime = Number.isFinite(slide.video.currentTime) ? slide.video.currentTime : 0;
+    const wantPlay = slide.wantPlay || (!slide.video.paused && !slide.video.ended);
+    const token = ++slide.token;
+    try {
+      const info = await swipePlayInfo(slide.item.bvid, cid, 64, true);
+      if (slide.token !== token || !this.openFlag) return;
+      this.applySlideInfo(slide, info, true);
+      slide.failed = false;
+      slide.bufHold = 'none';
+      this.attachSlideMedia(slide, 'auto');
+      const v = slide.video;
+      const restore = () => {
+        if (slide.token !== token) return;
+        if (keepTime > 0.2 && Number.isFinite(v.duration) && keepTime < v.duration - 0.5) v.currentTime = keepTime;
+        this.hideStatus(slide);
+        if (wantPlay && this.openFlag && this.slides[this.cur] === slide) {
+          void v.play().then(() => this.dmLayer.sync()).catch(() => this.showBig(slide, true));
+        }
+      };
+      v.addEventListener('loadedmetadata', restore, { once: true });
+      this.syncControls();
+    } catch {
+      if (slide.token !== token) return;
+      slide.failed = true;
+      this.showStatus(slide, '播放失败，点击重试', true);
+      this.syncControls();
+    }
+  }
+
   private async playSlide(slide: Slide): Promise<void> {
     const token = ++slide.token;
     if (slide.failed) return;
+    slide.wantPlay = true;
+    slide.bufHold = 'none';
     if (!slide.urls.length) {
       this.showStatus(slide, '正在加载视频…', false);
       try {
@@ -707,79 +1261,129 @@ class SwipeFeed {
           this.applyView(slide, view);
           cid = view.cid;
         }
-        const urls = await swipePlayUrls(slide.item.bvid, cid);
+        const info = await swipePlayInfo(slide.item.bvid, cid, this.preferredQn);
         if (slide.token !== token || !this.openFlag) return;
-        slide.urls = urls;
-        slide.urlIndex = 0;
+        this.applySlideInfo(slide, info);
+        if (this.slides[this.cur] === slide) this.syncControls();
+        void this.loadDanmaku(slide, cid);
       } catch (err) {
         if (slide.token !== token || !this.openFlag) return;
+        slide.wantPlay = false;
         this.showStatus(slide, errText(err, '视频加载失败'), true);
         return;
       }
+    } else {
+      const cid = slide.view?.cid || slide.item.cid || 0;
+      if (positiveId(cid)) void this.loadDanmaku(slide, cid);
     }
-    if (!this.openFlag || this.slides[this.cur] !== slide) return;
+    if (!this.openFlag || this.slides[this.cur] !== slide || !slide.wantPlay) return;
     const video = slide.video;
-    if (!video.getAttribute('src')) {
-      video.src = slide.urls[slide.urlIndex] || slide.urls[0];
-      video.load();
+    const audio = slide.audio;
+    const dash = this.isDash(slide);
+    if (!video.getAttribute('src') || (dash && !audio.getAttribute('src'))) {
+      this.attachSlideMedia(slide, 'auto');
+    } else {
+      video.playbackRate = this.speed;
+      if (dash) {
+        audio.playbackRate = this.speed;
+        if (Math.abs(video.currentTime - audio.currentTime) > 0.2) {
+          try { audio.currentTime = video.currentTime; } catch { /* 忽略 */ }
+        }
+      }
+      this.syncSlideMute(slide);
     }
-    video.playbackRate = this.speed;
-    video.muted = this.muted;
     this.hideStatus(slide);
     try {
-      await video.play();
+      if (dash) {
+        await Promise.all([video.play(), audio.play()]);
+      } else {
+        await video.play();
+      }
       // 播放请求是异步的：期间可能已经关闭了刷视频或翻走了，这里兜底立刻暂停，避免关闭后声音还在播
-      if (!this.openFlag || this.slides[this.cur] !== slide) video.pause();
+      if (!this.openFlag || this.slides[this.cur] !== slide || !slide.wantPlay) {
+        this.pauseSlide(slide);
+        return;
+      }
+      this.dmLayer.sync();
     } catch (err) {
-      if (slide.token !== token || !this.openFlag) return;
+      if (slide.token !== token || !this.openFlag || !slide.wantPlay) return;
       const name = (err as { name?: string } | null)?.name;
       if (name === 'AbortError') return;
       if (name === 'NotAllowedError' && !this.muted) {
         // 浏览器拦截了有声自动播放：先静音播放，再提示用户点一下开声音
         this.muted = true;
         this.soundHintOn = true;
-        video.muted = true;
+        this.syncSlideMute(slide);
         try {
-          await video.play();
-          if (!this.openFlag || this.slides[this.cur] !== slide) { video.pause(); return; }
+          if (dash) await Promise.all([video.play(), audio.play()]);
+          else await video.play();
+          if (!this.openFlag || this.slides[this.cur] !== slide || !slide.wantPlay) { this.pauseSlide(slide); return; }
+          this.dmLayer.sync();
           this.syncControls();
           return;
         } catch { /* 仍然失败就走大播放键 */ }
       }
+      this.pauseSlide(slide);
       this.showBig(slide, true);
       this.syncControls();
     }
   }
 
+  private async loadDanmaku(slide: Slide, cid: string | number): Promise<void> {
+    if (slide.dmLoaded || slide.dmLoading || !positiveId(cid)) return;
+    slide.dmLoading = true;
+    try {
+      const items = await swipeDanmaku(cid);
+      slide.dmItems = items;
+      slide.dmLoaded = true;
+      if (this.openFlag && this.slides[this.cur] === slide) {
+        this.dmLayer.setItems(items);
+      }
+    } finally {
+      slide.dmLoading = false;
+    }
+  }
+
+  /** 参考 BiliTerminal ShortVideoPreloadGate：只在当前条出帧后才预取并预缓冲下一条，不抢首帧带宽 */
   private async prefetch(i: number): Promise<void> {
     const slide = this.slides[i] as Slide | undefined;
-    if (!slide || slide.urls.length || slide.failed) return;
-    try {
-      let cid = slide.view?.cid || slide.item.cid || 0;
-      if (!positiveId(cid)) {
-        const view = await cachedView(slide.item.bvid);
-        this.applyView(slide, view);
-        cid = view.cid;
-      }
-      if (slide.urls.length) return;
-      slide.urls = await swipePlayUrls(slide.item.bvid, cid);
-    } catch { /* 预取失败留给真正切到这一条时再试 */ }
+    if (!slide || slide.failed || !this.openFlag) return;
+    if (!slide.urls.length) {
+      try {
+        let cid = slide.view?.cid || slide.item.cid || 0;
+        if (!positiveId(cid)) {
+          const view = await cachedView(slide.item.bvid);
+          this.applyView(slide, view);
+          cid = view.cid;
+        }
+        if (slide.urls.length || !this.openFlag) return;
+        const info = await swipePlayInfo(slide.item.bvid, cid, this.preferredQn);
+        if (!this.openFlag) return;
+        this.applySlideInfo(slide, info);
+      } catch { return; }
+    }
+    // 预缓冲下一条音视频首段元数据，让下一次上滑秒开
+    if (this.openFlag && Math.abs(i - this.cur) === 1 && !slide.video.getAttribute('src') && slide.urls[0]) {
+      this.attachSlideMedia(slide, 'metadata');
+    }
   }
 
   private togglePlay(slide: Slide): void {
     const video = slide.video;
     if (slide.failed) { this.retrySlide(slide); return; }
     if (video.paused || video.ended) {
-      if (video.ended) video.currentTime = 0;
+      if (video.ended) this.seekSlide(slide, 0);
       void this.playSlide(slide);
-    } else video.pause();
+    } else this.pauseSlide(slide);
   }
 
   private retrySlide(slide: Slide): void {
     slide.failed = false;
+    slide.dashFallbackTried = false;
     slide.urls = []; slide.urlIndex = 0;
+    slide.audioUrls = []; slide.audioUrlIndex = 0;
     slide.token++;
-    try { slide.video.removeAttribute('src'); slide.video.load(); } catch { /* 忽略 */ }
+    this.unloadSlide(slide);
     void this.playSlide(slide);
   }
 
@@ -797,19 +1401,43 @@ class SwipeFeed {
   }
 
   private onVideoError(slide: Slide): void {
-    if (!slide.urls.length || slide.failed) return;
+    if (!slide.video.getAttribute('src') || !slide.urls.length || slide.failed) return;
     if (slide.urlIndex + 1 < slide.urls.length) {
+      const keep = Number.isFinite(slide.video.currentTime) ? slide.video.currentTime : 0;
       slide.urlIndex++;
       const video = slide.video;
       video.src = slide.urls[slide.urlIndex];
       video.load();
-      void video.play().catch(() => { this.showBig(slide, true); });
+      if (keep > 0.2) video.addEventListener('loadedmetadata', () => { try { video.currentTime = keep; } catch { /* 忽略 */ } }, { once: true });
+      if (slide.wantPlay) void video.play().catch(() => { this.showBig(slide, true); });
       return;
     }
-    // 线路可能过期（直链有 deadline）：清空缓存后重试一次
+    if (this.isDash(slide) && !slide.dashFallbackTried) {
+      void this.fallbackDashToDurl(slide);
+      return;
+    }
+    // 线路可能过期（直链有 deadline）：提示重试
     slide.failed = true;
+    this.pauseSlide(slide);
     this.showStatus(slide, '播放失败，点击重试', true);
     this.syncControls();
+  }
+
+  private onAudioError(slide: Slide): void {
+    if (!this.isDash(slide) || !slide.audio.getAttribute('src') || slide.failed) return;
+    if (slide.audioUrlIndex + 1 < slide.audioUrls.length) {
+      const keep = Number.isFinite(slide.video.currentTime) ? slide.video.currentTime : 0;
+      slide.audioUrlIndex++;
+      const audio = slide.audio;
+      audio.src = slide.audioUrls[slide.audioUrlIndex];
+      audio.muted = this.muted;
+      audio.playbackRate = this.speed;
+      audio.load();
+      if (keep > 0.2) audio.addEventListener('loadedmetadata', () => { try { audio.currentTime = keep; } catch { /* 忽略 */ } }, { once: true });
+      if (slide.wantPlay && !slide.video.paused) void audio.play().catch(() => { /* 忽略 */ });
+      return;
+    }
+    if (!slide.dashFallbackTried) void this.fallbackDashToDurl(slide);
   }
 
   /* ------------------------------------------------------------------ 互动 */
@@ -891,7 +1519,7 @@ class SwipeFeed {
     };
     for (let n = 1; n <= maxCoin; n++) {
       const b = h('button', { class: 'sw-coin-opt', type: 'button', onclick: () => { selected = n; paint(); } },
-        h('span', { class: 'sw-coin-ico', 'aria-hidden': 'true' }, icon(ICONS.coin)), h('span', {}, `${n}硬币`)) as HTMLButtonElement;
+        h('span', { class: 'sw-coin-ico', 'aria-hidden': 'true' }, icon(SWIPE_COIN_ICON)), h('span', {}, `${n}硬币`)) as HTMLButtonElement;
       b.dataset.n = String(n);
       opts.push(b); optWrap.append(b);
     }
@@ -1064,9 +1692,7 @@ class SwipeFeed {
     const slide = this.slides[i] as Slide | undefined;
     if (!slide) return;
     const wasCurrent = this.cur === i;
-    slide.video.pause();
-    slide.video.removeAttribute('src');
-    try { slide.video.load(); } catch { /* 忽略 */ }
+    this.unloadSlide(slide);
     this.cancelAnim();
     this.items.splice(i, 1);
     this.slides.splice(i, 1);
@@ -1090,6 +1716,7 @@ class SwipeFeed {
       if (i < this.cur) this.cur--;
       this.pos = Math.max(0, Math.round(this.pos) - (i < Math.round(this.pos) ? 1 : 0));
       this.applyPos();
+      this.syncWindow(this.cur);
     }
     if (this.panelOpen && this.panelTab !== 'related') this.renderPanel();
   }
@@ -1115,7 +1742,7 @@ class SwipeFeed {
     this.muted = on;
     if (!on) this.soundHintOn = false;
     const s = this.slides[this.cur] as Slide | undefined;
-    if (s) s.video.muted = on;
+    if (s) this.syncSlideMute(s);
     this.el.dataset.muted = String(on);
     this.syncControls();
   }
@@ -1123,15 +1750,171 @@ class SwipeFeed {
   private cycleSpeed(): void {
     const idx = SPEEDS.indexOf(this.speed);
     this.speed = SPEEDS[(idx + 1) % SPEEDS.length] ?? 1;
-    for (const s of this.slides) s.video.playbackRate = this.speed;
+    for (const s of this.slides) {
+      s.video.playbackRate = this.speed;
+      s.audio.playbackRate = this.speed;
+    }
     this.syncControls();
+  }
+
+  private setDmEnabled(on: boolean): void {
+    this.dmEnabled = on;
+    writeStored(DM_STORAGE_KEY, on ? '1' : '0');
+    this.dmLayer.setEnabled(on);
+    this.syncControls();
+  }
+
+  private toggleDmComposer(force?: boolean): void {
+    const open = force ?? this.dmCompose.hidden;
+    this.dmCompose.hidden = !open;
+    this.dmSendToggle.setAttribute('aria-pressed', String(open));
+    if (open) {
+      this.closeQnMenu();
+      this.dmInput.focus({ preventScroll: true });
+    }
+  }
+
+  private async submitDanmaku(): Promise<void> {
+    const slide = this.slides[this.cur] as Slide | undefined;
+    if (!slide) return;
+    if (!this.authInfo.isLogin) { toast(this.el, '请先登录后发送弹幕'); return; }
+    const text = this.dmInput.value.trim();
+    if (!text) { this.dmInput.focus(); return; }
+    const cid = slide.view?.cid || slide.item.cid || 0;
+    if (!positiveId(cid)) { toast(this.el, '视频信息还在加载，请稍候'); return; }
+    if (this.dmSendBtn.disabled) return;
+    this.dmSendBtn.disabled = true;
+    this.dmSendBtn.textContent = '发送中';
+    try {
+      const progressMs = (slide.video.currentTime || 0) * 1000;
+      const item = await sendSwipeDanmaku(slide.item.bvid, cid, text, progressMs);
+      slide.dmItems.push(item);
+      if (!this.dmEnabled) this.setDmEnabled(true);
+      this.dmLayer.inject(item);
+      this.dmInput.value = '';
+      this.toggleDmComposer(false);
+      toast(this.el, '弹幕已发送');
+    } catch (err) {
+      toast(this.el, errText(err, '弹幕发送失败，请先登录'));
+    } finally {
+      this.dmSendBtn.disabled = false;
+      this.dmSendBtn.textContent = '发送';
+    }
+  }
+
+  private closeQnMenu(): void {
+    this.qnMenu.hidden = true;
+    this.qnBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  private renderQnMenu(slide: Slide | undefined): void {
+    const options: SwipeQualityOption[] = slide?.qualities?.length
+      ? slide.qualities
+      : [{ qn: 80, label: '1080P' }, { qn: 64, label: '720P' }, { qn: 32, label: '480P' }, { qn: 16, label: '360P' }];
+    const activeQn = slide?.quality || this.preferredQn;
+    this.qnMenu.replaceChildren(...options.map((opt) => {
+      const needVip = opt.qn > 80 && !this.authInfo.vip;
+      const needLogin = opt.qn > 64 && opt.qn <= 80 && !this.authInfo.isLogin;
+      const badge = needVip ? '大会员' : needLogin ? '登录' : '';
+      return h('button', {
+        class: `sw-qn-item${opt.qn === activeQn ? ' active' : ''}${needVip || needLogin ? ' locked' : ''}`,
+        type: 'button',
+        role: 'menuitemradio',
+        'aria-checked': String(opt.qn === activeQn),
+        onclick: () => {
+          this.closeQnMenu();
+          if (needVip) { toast(this.el, '该清晰度需要大会员'); return; }
+          if (needLogin) { toast(this.el, '登录后可切换更高清晰度'); return; }
+          if (slide) void this.switchQuality(slide, opt.qn);
+        },
+      }, h('span', { class: 'sw-qn-lbl' }, opt.label), badge ? h('span', { class: 'sw-qn-badge' }, badge) : null);
+    }));
+  }
+
+  private toggleQnMenu(): void {
+    const open = this.qnMenu.hidden;
+    if (!open) { this.closeQnMenu(); return; }
+    const slide = this.slides[this.cur] as Slide | undefined;
+    this.renderQnMenu(slide);
+    this.qnMenu.hidden = false;
+    this.qnBtn.setAttribute('aria-expanded', 'true');
+    // 当前是 durl（≤720P）且尚未拿到 1080P+ 档位列表时，后台补拉一次 DASH 列表以展示真实 1080P/1080P60/4K
+    if (slide && !slide.loadingQualities && !slide.qualities.some((q) => q.qn >= 80)) {
+      const cid = slide.view?.cid || slide.item.cid || 0;
+      if (positiveId(cid)) {
+        slide.loadingQualities = true;
+        void swipePlayInfo(slide.item.bvid, cid, 80).then((info) => {
+          if (info.options.some((q) => q.qn >= 80)) {
+            slide.qualities = info.options;
+            if (!this.qnMenu.hidden && this.slides[this.cur] === slide) this.renderQnMenu(slide);
+          }
+        }).catch(() => { /* 忽略 */ }).finally(() => { slide.loadingQualities = false; });
+      }
+    }
+  }
+
+  private async switchQuality(slide: Slide, qn: number): Promise<void> {
+    if (slide.quality === qn && slide.urls.length) return;
+    const cid = slide.view?.cid || slide.item.cid || 0;
+    if (!positiveId(cid)) { toast(this.el, '视频信息还在加载，请稍候'); return; }
+    const token = ++slide.token;
+    const keepTime = Number.isFinite(slide.video.currentTime) ? slide.video.currentTime : 0;
+    const wasPlaying = !slide.video.paused && !slide.video.ended;
+    this.preferredQn = qn;
+    writeStored(QN_STORAGE_KEY, String(qn));
+    this.showStatus(slide, `正在切换到 ${qnShortLabel(qn)}…`, false);
+    try {
+      const info = await swipePlayInfo(slide.item.bvid, cid, qn);
+      if (slide.token !== token || !this.openFlag) return;
+      slide.dashFallbackTried = false;
+      this.applySlideInfo(slide, info, true);
+      slide.failed = false;
+      slide.wantPlay = wasPlaying;
+      slide.bufHold = 'none';
+      // 切换清晰度后清除其他未播放条目的旧分辨率缓存，确保继续下滑时按新清晰度加载
+      for (let idx = 0; idx < this.slides.length; idx++) {
+        const other = this.slides[idx];
+        if (other === slide || other.quality === qn) continue;
+        other.urls = [];
+        other.urlIndex = 0;
+        other.audioUrls = [];
+        other.audioUrlIndex = 0;
+        other.dashFallbackTried = false;
+        if (Math.abs(idx - this.cur) >= 1 && (other.video.getAttribute('src') || other.audio.getAttribute('src'))) {
+          this.unloadSlide(other);
+        }
+      }
+      this.attachSlideMedia(slide, 'auto');
+      const v = slide.video;
+      const a = slide.audio;
+      const dash = this.isDash(slide);
+      const restore = () => {
+        if (slide.token !== token) return;
+        if (keepTime > 0.2 && Number.isFinite(v.duration) && keepTime < v.duration - 0.5) {
+          this.seekSlide(slide, keepTime);
+        }
+        this.dmLayer.resetAt(v.currentTime || 0);
+        this.hideStatus(slide);
+        if (wasPlaying && this.openFlag && this.slides[this.cur] === slide) {
+          const run = dash ? Promise.all([v.play(), a.play()]) : v.play();
+          void run.then(() => { this.dmLayer.sync(); }).catch(() => { this.showBig(slide, true); });
+        }
+      };
+      v.addEventListener('loadedmetadata', restore, { once: true });
+      this.syncControls();
+      toast(this.el, info.quality < qn ? `该视频最高支持 ${qnShortLabel(info.quality)}` : `已切换到 ${qnShortLabel(info.quality)}`);
+    } catch (err) {
+      if (slide.token !== token || !this.openFlag) return;
+      this.hideStatus(slide);
+      toast(this.el, errText(err, '清晰度切换失败'));
+    }
   }
 
   private setClean(on: boolean): void {
     this.clean = on;
     this.el.dataset.clean = String(on);
     this.cleanExit.hidden = !on;
-    if (on) this.closeMenus();
+    if (on) { this.closeMenus(); this.closeQnMenu(); this.toggleDmComposer(false); }
     this.syncControls();
   }
 
@@ -1165,9 +1948,17 @@ class SwipeFeed {
     this.muteIcons[1].hidden = !this.muted;
     this.autoBtn.setAttribute('aria-pressed', String(this.autoNext));
     this.cleanBtn.setAttribute('aria-pressed', String(this.clean));
+    this.dmBtn.setAttribute('aria-pressed', String(this.dmEnabled));
+    this.qnBtn.textContent = qnShortLabel(s?.quality || this.preferredQn);
     this.speedBtn.textContent = `倍速 ${this.speed}x`;
+    this.fsIcons[0].hidden = this.isFullscreen;
+    this.fsIcons[1].hidden = !this.isFullscreen;
+    this.fsBtn.setAttribute('aria-pressed', String(this.isFullscreen));
+    this.fsBtn.title = this.isFullscreen ? '退出全屏' : '全屏';
+    this.fsBtn.setAttribute('aria-label', this.isFullscreen ? '退出全屏' : '全屏');
     this.soundHint.hidden = !(this.soundHintOn && this.muted);
     this.el.dataset.muted = String(this.muted);
+    this.el.dataset.fullscreen = String(this.isFullscreen);
     this.updateCounter();
     this.syncTime();
   }
@@ -1176,6 +1967,7 @@ class SwipeFeed {
 
   private buildSlide(v: Video): Slide {
     const video = h('video', { class: 'sw-video', playsinline: true, 'webkit-playsinline': true, preload: 'none', poster: v.cover || undefined, tabindex: -1 });
+    const audio = h('audio', { preload: 'none', hidden: true, tabindex: -1 }) as HTMLAudioElement;
     const backdrop = h('div', { class: 'sw-backdrop', 'aria-hidden': 'true' });
     if (v.cover) backdrop.style.backgroundImage = `url("${v.cover.replace(/"/g, '%22')}")`;
 
@@ -1195,9 +1987,9 @@ class SwipeFeed {
       const b = h('button', { class: `sw-act ${cls}`, type: 'button', title, 'aria-label': title }, icon(paths)) as HTMLButtonElement;
       return b;
     };
-    const likeBtn = railBtn('sw-like-btn', '点赞', ICONS.like);
-    const coinBtn = railBtn('sw-coin-btn', '投币', ICONS.coin);
-    const favBtn = railBtn('sw-fav-btn', '收藏', ICONS.star);
+    const likeBtn = railBtn('sw-like-btn', '点赞', SWIPE_LIKE_ICON);
+    const coinBtn = railBtn('sw-coin-btn', '投币', SWIPE_COIN_ICON);
+    const favBtn = railBtn('sw-fav-btn', '收藏', SWIPE_FAV_ICON);
     const shareBtn = railBtn('sw-share-btn', '分享', ICONS.forward);
     const commentBtn = railBtn('sw-comment-btn', '评论', ICONS.comment);
     const moreBtn = railBtn('sw-more-btn', '更多', ICONS.more);
@@ -1226,14 +2018,17 @@ class SwipeFeed {
     const statusText = h('span', {});
     const retryBtn = h('button', { class: 'sw-retry', type: 'button', hidden: true }, '重试') as HTMLButtonElement;
     const status = h('div', { class: 'sw-status', hidden: true, role: 'status' }, h('span', { class: 'sw-spinner', 'aria-hidden': 'true' }), statusText, retryBtn);
-    const el = h('article', { class: 'sw-slide', 'aria-label': v.title || '推荐视频' }, backdrop, video, h('div', { class: 'sw-shade', 'aria-hidden': 'true' }), info, rail, big, status);
+    const el = h('article', { class: 'sw-slide', 'aria-label': v.title || '推荐视频' }, backdrop, video, audio, h('div', { class: 'sw-shade', 'aria-hidden': 'true' }), info, rail, big, status);
 
     const slide: Slide = {
-      i: this.items.length, item: v, el, video, backdrop, face, followBtn, nameEl, dateEl, titleEl, descEl, statsEl,
+      i: this.items.length, item: v, el, video, audio, mode: 'durl', backdrop, face, followBtn, nameEl, dateEl, titleEl, descEl, statsEl,
       likeBtn, likeN, coinBtn, coinN, favBtn, favN, commentBtn, commentN, shareBtn, shareN, moreBtn, menu, big, status, statusText, retryBtn,
       view: null, viewLoaded: false, liked: false, coined: false, favored: false, followed: false,
       counts: { like: 0, coin: 0, fav: 0, share: 0, reply: 0 },
-      urls: [], urlIndex: 0, token: 0, busy: false, failed: false,
+      urls: [], urlIndex: 0, audioUrls: [], audioUrlIndex: 0, dashFallbackTried: false,
+      bufHold: 'none', wantPlay: false, loadingQualities: false,
+      quality: this.preferredQn, qualities: [], dmItems: [], dmLoaded: false, dmLoading: false,
+      token: 0, busy: false, failed: false,
     };
 
     // —— 交互 ——
@@ -1264,19 +2059,78 @@ class SwipeFeed {
 
     video.addEventListener('playing', () => {
       slide.failed = false;
+      if (slide.bufHold === 'video') {
+        slide.bufHold = 'none';
+        if (this.isDash(slide) && slide.wantPlay && slide.audio.paused) {
+          void slide.audio.play().catch(() => { /* 忽略 */ });
+        }
+      }
       this.hideStatus(slide);
       this.showBig(slide, false);
-      if (this.slides[this.cur] === slide) this.syncControls();
+      if (this.slides[this.cur] === slide) {
+        this.syncControls();
+        this.dmLayer.sync();
+        // 首帧已出，此时再预取并预缓冲下一条，避免抢占首帧带宽
+        void this.prefetch(slide.i + 1);
+      }
     });
     video.addEventListener('pause', () => {
-      if (this.slides[this.cur] === slide && !video.ended && !slide.failed) { this.showBig(slide, true); this.syncControls(); }
+      if (this.slides[this.cur] === slide) {
+        this.dmLayer.stop();
+        if (slide.bufHold === 'none' && !video.ended && !slide.failed) {
+          this.showBig(slide, true);
+          this.syncControls();
+        }
+      }
     });
-    video.addEventListener('canplay', () => { if (!slide.failed) this.hideStatus(slide); });
+    video.addEventListener('seeked', () => {
+      if (this.slides[this.cur] === slide) {
+        if (this.isDash(slide) && slide.audio.getAttribute('src') && Math.abs(slide.audio.currentTime - video.currentTime) > 0.25) {
+          try { slide.audio.currentTime = video.currentTime; } catch { /* 忽略 */ }
+        }
+        this.dmLayer.resetAt(video.currentTime || 0);
+        this.dmLayer.sync();
+      }
+    });
+    video.addEventListener('canplay', () => {
+      if (!slide.failed && slide.bufHold !== 'audio') this.hideStatus(slide);
+      if (slide.bufHold === 'video' && slide.wantPlay) {
+        slide.bufHold = 'none';
+        if (this.isDash(slide) && slide.audio.paused) void slide.audio.play().catch(() => { /* 忽略 */ });
+      }
+    });
     video.addEventListener('waiting', () => {
-      if (this.slides[this.cur] === slide && video.readyState < 3 && !video.paused) this.showStatus(slide, '缓冲中…', false);
+      if (this.slides[this.cur] === slide && video.readyState < 3 && slide.wantPlay) {
+        if (this.isDash(slide) && !slide.audio.paused && slide.bufHold === 'none') {
+          slide.bufHold = 'video';
+          slide.audio.pause();
+        }
+        this.showStatus(slide, '缓冲中…', false);
+      }
     });
+    audio.addEventListener('waiting', () => {
+      if (this.slides[this.cur] === slide && this.isDash(slide) && slide.wantPlay && !video.paused && slide.bufHold === 'none') {
+        slide.bufHold = 'audio';
+        video.pause();
+        this.showStatus(slide, '缓冲中…', false);
+      }
+    });
+    const resumeFromAudioBuf = () => {
+      if (slide.bufHold === 'audio') {
+        slide.bufHold = 'none';
+        this.hideStatus(slide);
+        if (this.slides[this.cur] === slide && slide.wantPlay && this.openFlag) {
+          if (Math.abs(video.currentTime - audio.currentTime) > 0.2) video.currentTime = audio.currentTime;
+          void video.play().then(() => this.dmLayer.sync()).catch(() => { /* 忽略 */ });
+        }
+      }
+    };
+    audio.addEventListener('playing', resumeFromAudioBuf);
+    audio.addEventListener('canplay', resumeFromAudioBuf);
+    audio.addEventListener('error', () => this.onAudioError(slide));
     video.addEventListener('ended', () => {
       if (!this.openFlag || this.slides[this.cur] !== slide) return;
+      this.pauseSlide(slide);
       this.showBig(slide, true);
       if (!this.autoNext) { this.syncControls(); return; }
       if (slide.i + 1 < this.items.length) this.go(slide.i + 1);
@@ -1286,7 +2140,12 @@ class SwipeFeed {
       });
     });
     video.addEventListener('error', () => this.onVideoError(slide));
-    video.addEventListener('timeupdate', () => { if (this.slides[this.cur] === slide) this.syncTime(); });
+    video.addEventListener('timeupdate', () => {
+      if (this.slides[this.cur] === slide) {
+        this.syncDashDrift(slide);
+        this.syncTime();
+      }
+    });
     video.addEventListener('loadedmetadata', () => { if (this.slides[this.cur] === slide) this.syncTime(); });
     video.addEventListener('volumechange', () => { if (this.slides[this.cur] === slide) this.syncControls(); });
 
