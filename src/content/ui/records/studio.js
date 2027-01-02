@@ -9,7 +9,17 @@ import markup from './deck.html?raw'
 import css from './deck.css?raw'
 
 const num=n=>String(n).padStart(2,'0')
-const clock=t=>Number.isFinite(t)?num(Math.floor(t/60))+':'+num(Math.floor(t%60)):'--:--'
+const clock=t=>{
+ if(!Number.isFinite(t))return '--:--'
+ const s=Math.max(0,Math.floor(t)),h=Math.floor(s/3600),m=Math.floor(s%3600/60),sec=s%60
+ return h?num(h)+':'+num(m)+':'+num(sec):num(m)+':'+num(sec)
+}
+const plays=n=>{
+ if(!Number.isFinite(n)||n<=0)return ''
+ if(n>=1e8)return (n/1e8).toFixed(1).replace(/\.0$/,'')+'亿播放'
+ if(n>=1e4)return (n/1e4).toFixed(n>=1e6?0:1).replace(/\.0$/,'')+'万播放'
+ return Math.floor(n)+'播放'
+}
 export function createStudio(app,filters,api){
  const assign=draws()
  const panel=h('div',{id:'app',class:'model',hidden:''})
@@ -31,13 +41,16 @@ export function createStudio(app,filters,api){
  const video=api.video
  let disposed=false,loading=true,model,background,view='',light,opened=false,out=false,playing=false
  let info={},parts=[],chapters=[],phase='loading',kind='',key='',chapter=-1,source='',lastDuration=0
+ let folderState={mediaId:'',title:'',owner:'',total:0,items:[],hasMore:false,loading:false,error:'',currentIndex:-1}
+ const videoPartsMap=new Map(),partChaptersMap=new Map(),expandedVideos=new Set(),expandedParts=new Set()
+ let collectionScrolled=false
  let records=[],focus=0,shown=[],lastInfo='',pending=new Map(),timer=0
  const rail=h('div',{class:'disc-marks','aria-hidden':'true'})
  const jump=h('button',{class:'disc-jump',type:'button',hidden:''})
  const progress=app.querySelector('.fv-progress')
  progress.insertBefore(rail,progress.lastElementChild)
  progress.insertBefore(jump,progress.lastElementChild)
- jump.onclick=()=>{api.open();openMenu(chapters.length?'chapters':'parts')}
+ jump.onclick=()=>{api.open();openMenu(chapters.length?'chapters':parts.length>1?'parts':folderState.mediaId?'collection':'parts')}
  const search=$('catalog').querySelector('input')
  function dispose(){
   disposed=true;view='';clearTimeout(timer)
@@ -140,10 +153,12 @@ export function createStudio(app,filters,api){
   if(!song)return
   closeMenu()
   if(song.at!=null){
-    api.seek(song.at)
-    if(video()?.paused)api.play()
-    sync()
-  }else if(song.bvid!==info.bvid||song.p!==info.p)api.track(song)
+    if((!song.bvid||song.bvid===info.bvid)&&(!song.p||song.p===info.p)){
+      api.seek(song.at)
+      if(video()?.paused)api.play()
+      sync()
+    }else api.track({bvid:song.bvid||info.bvid,p:song.p||info.p||1,t:song.at,title:song.title||song.bvid||info.bvid})
+  }else if(song.bvid!==info.bvid||(song.p||1)!==info.p)api.track({bvid:song.bvid,p:song.p||1,t:0,title:song.title||song.bvid})
   else if(video()?.paused)api.play()
  }
  function step(d){
@@ -159,6 +174,19 @@ export function createStudio(app,filters,api){
    const dot=h('i');dot.style.left=song.at/d*100+'%'
    rail.append(dot);$('ticks').append(dot.cloneNode())
   }
+ }
+ function syncDirBar(){
+  const visible=['collection','parts','chapters'].filter(id=>!$(id).hidden)
+  const dir=$('directory')
+  dir.style.setProperty('--dir-count',String(Math.max(1,visible.length)))
+  const active=kind?visible.indexOf(kind):-1
+  dir.style.setProperty('--dir-index',String(active>=0?active:0))
+  $('picker').dataset.kind=kind
+ }
+ function folderPosition(){
+  if(folderState.currentIndex>=0)return folderState.currentIndex+1
+  const i=folderState.items.findIndex(item=>item.bvid===info.bvid)
+  return i>=0?i+1:0
  }
  function buildRows(){
   const cursor=video()?.currentTime||0
@@ -178,17 +206,31 @@ export function createStudio(app,filters,api){
    // A different queued part can still be played before the directory arrives.
    records.push(...api.queue().filter(q=>q.bvid!==info.bvid||
      (q.p!==info.p&&!records.some(row=>row.bvid===q.bvid&&row.p===q.p))))
+   if(!api.queue().length&&folderState.items.length>1){
+    const idx=folderState.items.findIndex(item=>item.bvid===info.bvid)
+    if(idx>=0){
+     records=folderState.items.map(item=>item.bvid===info.bvid?current:{...item,p:1})
+     focus=idx
+    }else{
+     records.push(...folderState.items.filter(item=>item.bvid!==info.bvid).map(item=>({...item,p:1})))
+    }
+   }
   }
   const ch=chapters[chapter]
   const label=parts.length>1?'P'+num(info.p):''
-  jump.hidden=!ch&&!label
-  jump.textContent=jump.title=[label,ch?'章节 · '+ch.title:page?.title].filter(Boolean).join('  /  ')+'  ›'
+  jump.hidden=!ch&&!label&&!folderState.mediaId
+  jump.textContent=jump.title=[label,ch?'章节 · '+ch.title:page?.title||folderState.title].filter(Boolean).join('  /  ')+'  ›'
+  const pos=folderPosition(),total=folderState.total||folderState.items.length
+  $('collection').hidden=!folderState.mediaId
+  $('collection').replaceChildren($('collection').firstElementChild,total?(pos>0?pos+'/'+total:total+' 首'):'歌单')
   $('parts').hidden=parts.length<=1
   $('parts').textContent='P'+num(info.p)+' / '+num(parts.length)
   $('chapters').hidden=phase==='ready'&&!chapters.length
+  $('chapters').dataset.state=phase
   $('chapters').replaceChildren($('chapters').firstElementChild,phase==='failed'?'重试章节':phase==='loading'?'读取章节…':'章节 '+(chapter<0?'—':num(chapter+1))+' / '+num(chapters.length))
   $('chapters').disabled=phase==='loading'
-  $('picker').hidden=$('parts').hidden&&$('chapters').hidden
+  $('picker').hidden=$('collection').hidden&&$('parts').hidden&&$('chapters').hidden
+  syncDirBar()
   $('name').textContent=$('name').title=ch?.title||current.title
   $('singer').textContent=$('singer').title=ch?info.title:info.author
   $('number').textContent=ch?clock(ch.at):num(focus+1)+' / '+num(records.length)
@@ -245,14 +287,34 @@ export function createStudio(app,filters,api){
  }
  function directory(pages,points,state){
   parts=pages;chapters=points;phase=state
-  if(state==='loading'&&!pages.length)closeMenu()
+  if(info.bvid&&pages.length){
+   videoPartsMap.set(info.bvid,{status:'ready',parts:pages})
+   const activePart=pages.find(p=>p.p===info.p)
+   if(activePart&&(state==='ready'||state==='failed'))partChaptersMap.set(info.bvid+':'+activePart.cid,{status:state,chapters:points})
+  }
+  if(state==='loading'&&!pages.length&&kind!=='collection')closeMenu()
   stamp();buildRows()
+ }
+ function setFolder(next){
+  folderState={...folderState,...next}
+  buildRows()
+ }
+ function setVideoParts(bvid,state,pages=[]){
+  videoPartsMap.set(bvid,{status:state,parts:pages})
+  if(kind==='collection')renderMenu()
+ }
+ function setPartChapters(bvid,cid,state,points=[]){
+  partChaptersMap.set(bvid+':'+cid,{status:state,chapters:points})
+  if(kind==='collection')renderMenu()
  }
  function closeMenu(){
   if(!kind)return
   $(kind).ariaExpanded='false';kind=''
   $('catalog').hidden=true
+  $('folderMeta').hidden=true
+  delete $('picker').dataset.kind
   search.removeAttribute('aria-activedescendant')
+  syncDirBar()
  }
  function highlight(button){
   const prev=$('entries').querySelector('[aria-selected=true]')
@@ -263,7 +325,165 @@ export function createStudio(app,filters,api){
     button.scrollIntoView({block:'nearest'})
   }else search.removeAttribute('aria-activedescendant')
  }
+ function makeIndex(active,code){
+  return active?h('small',{class:'sound','aria-hidden':'true'},h('i'),h('i'),h('i')):h('small',{},code)
+ }
+ function renderCollectionMenu(){
+  const q=search.value.trim().toLowerCase()
+  const box=$('entries'),last=search.getAttribute('aria-activedescendant')
+  const pos=folderPosition(),total=folderState.total||folderState.items.length
+  $('folderMeta').hidden=false
+  $('folderName').textContent=folderState.title||'收藏夹'
+  $('folderCount').textContent=total?(pos>0?pos+'/'+total:total+' 首'):''
+  $('folderOwner').hidden=!folderState.owner
+  $('folderOwner').textContent=folderState.owner?'创建者：'+folderState.owner:''
+  const nodes=[],selectable=[]
+  const toggleVideo=(bvid,item)=>{
+   if(expandedVideos.has(bvid)){expandedVideos.delete(bvid);renderMenu();return}
+   expandedVideos.add(bvid)
+   const cached=videoPartsMap.get(bvid)
+   if(item.pageCount>1&&(!cached||cached.status==='failed'))api.loadVideoParts?.(bvid)
+   else if(item.pageCount===1&&item.firstCid&&!partChaptersMap.has(bvid+':'+item.firstCid))api.loadPartChapters?.(bvid,{p:1,cid:item.firstCid,duration:item.duration})
+   renderMenu()
+  }
+  const togglePart=(bvid,part)=>{
+   const pk=bvid+':'+part.p
+   if(expandedParts.has(pk)){expandedParts.delete(pk);renderMenu();return}
+   expandedParts.add(pk)
+   const ck=bvid+':'+part.cid
+   const cached=partChaptersMap.get(ck)
+   if(!cached||cached.status==='failed')api.loadPartChapters?.(bvid,part)
+   renderMenu()
+  }
+  folderState.items.forEach((item,idx)=>{
+   const isCurrent=item.bvid===info.bvid
+   const cachedParts=videoPartsMap.get(item.bvid)
+   const itemParts=cachedParts?.parts?.length?cachedParts.parts:(isCurrent?parts:[])
+   const singlePart=itemParts.length===1?itemParts[0]:null
+   const singleCid=singlePart?.cid||(item.pageCount===1?item.firstCid:'')
+   const singleCh=singleCid?partChaptersMap.get(item.bvid+':'+singleCid):(isCurrent&&item.pageCount===1?{status:phase,chapters}:null)
+   const singleChapters=singleCh?.chapters?.length?singleCh.chapters:(isCurrent&&itemParts.length<=1?chapters:[])
+   const hasParts=item.pageCount>1||itemParts.length>1
+   const hasChapters=!hasParts&&singleChapters.length>0
+   const expandable=hasParts||hasChapters
+   const selfMatch=!q||(item.title+' '+item.author+' '+item.bvid).toLowerCase().includes(q)
+   const matchingParts=q&&hasParts?itemParts.filter(p=>{
+    const chList=partChaptersMap.get(item.bvid+':'+p.cid)?.chapters||[]
+    return ('p'+num(p.p)+' '+p.title).toLowerCase().includes(q)||chList.some(c=>c.title.toLowerCase().includes(q))
+   }):itemParts
+   const matchingSingleCh=q&&hasChapters?singleChapters.filter(c=>c.title.toLowerCase().includes(q)):singleChapters
+   if(q&&!selfMatch&&!matchingParts.length&&!matchingSingleCh.length)return
+   const expanded=expandable&&(expandedVideos.has(item.bvid)||!!q&&(!selfMatch&&(matchingParts.length||matchingSingleCh.length)))
+   const group=h('div',{class:'entry-group','data-current':String(isCurrent),'data-expanded':String(!!expanded)})
+   const src=art(item.pic)
+   const image=src?h('img',{src,alt:'',loading:'lazy',decoding:'async'}):null
+   if(image)image.onerror=()=>image.remove()
+   const metaText=[plays(item.views),item.duration?clock(item.duration):'',item.pageCount>1?item.pageCount+'P':''].filter(Boolean).join(' · ')
+   const main=h('button',{type:'button',id:'collection-v-'+idx,class:'entry-main',role:'option',tabindex:'-1',
+    title:item.title,'aria-label':item.title+(metaText?' '+metaText:''),'aria-selected':'false','aria-current':String(isCurrent)},
+    makeIndex(isCurrent,num(idx+1)),image,h('span',{class:'entry-body'},h('span',{class:'entry-title'},item.title),metaText?h('span',{class:'entry-meta'},metaText):null))
+   main.onclick=()=>choose({bvid:item.bvid,p:1,t:0,title:item.title})
+   selectable.push(main)
+   const row=h('div',{class:'entry-row'},main)
+   if(expandable){
+    const label=(expanded?'收起':'展开')+(hasParts?'分 P':'章节')
+    const toggle=h('button',{type:'button',class:'entry-toggle','aria-expanded':String(!!expanded),'aria-label':label,title:label})
+    toggle.onclick=e=>{e.stopPropagation();toggleVideo(item.bvid,item)}
+    row.append(toggle)
+   }
+   group.append(row)
+   if(expanded){
+    const sub=h('div',{class:'entry-sub',role:'group','aria-label':item.title+' 子菜单'})
+    if(hasParts){
+     if(cachedParts?.status==='loading'&&!itemParts.length){
+      sub.append(h('div',{class:'entry-state'},'正在读取分 P…'))
+     }else if(cachedParts?.status==='failed'&&!itemParts.length){
+      const retry=h('button',{type:'button'},'重试')
+      retry.onclick=e=>{e.stopPropagation();api.loadVideoParts?.(item.bvid)}
+      sub.append(h('div',{class:'entry-state'},h('span',{},'分 P 读取失败'),retry))
+     }else{
+      const shownParts=q&&!selfMatch?matchingParts:itemParts
+      shownParts.forEach(part=>{
+       const partActive=isCurrent&&part.p===info.p
+       const ck=item.bvid+':'+part.cid
+       const chState=partChaptersMap.get(ck)
+       const chList=chState?.chapters?.length?chState.chapters:(partActive?chapters:[])
+       const partTitleMatch=!q||('p'+num(part.p)+' '+part.title).toLowerCase().includes(q)
+       const partChMatches=q&&!selfMatch&&!partTitleMatch?chList.filter(c=>c.title.toLowerCase().includes(q)):chList
+       const pk=item.bvid+':'+part.p
+       const partExpandable=chList.length>0
+       const partExpanded=partExpandable&&(expandedParts.has(pk)||!!q&&!selfMatch&&!partTitleMatch&&partChMatches.length>0)
+       const pBtn=h('button',{type:'button',id:'collection-p-'+idx+'-'+part.p,class:'entry-sub-item',role:'option',tabindex:'-1',
+        title:part.title,'aria-label':'P'+num(part.p)+' '+part.title,'aria-selected':'false','aria-current':String(partActive)},
+        makeIndex(partActive,'P'+num(part.p)),h('span',{},part.title),h('time',{},clock(part.duration)))
+       pBtn.onclick=()=>choose({bvid:item.bvid,p:part.p,t:0,title:part.title})
+       selectable.push(pBtn)
+       const pRow=h('div',{class:'entry-sub-row'},pBtn)
+       if(partExpandable){
+        const ptLabel=(partExpanded?'收起':'展开')+'章节'
+        const pToggle=h('button',{type:'button',class:'entry-toggle','aria-expanded':String(!!partExpanded),'aria-label':ptLabel,title:ptLabel})
+        pToggle.onclick=e=>{e.stopPropagation();togglePart(item.bvid,part)}
+        pRow.append(pToggle)
+       }
+       const pGroup=h('div',{class:'entry-sub-group'},pRow)
+       if(partExpanded){
+        const nested=h('div',{class:'entry-sub entry-sub-nested',role:'group','aria-label':part.title+' 章节'})
+        partChMatches.forEach((ch,ci)=>{
+         const realIdx=chList.indexOf(ch)
+         const cActive=partActive&&chapter===realIdx
+         const cBtn=h('button',{type:'button',id:'collection-c-'+idx+'-'+part.p+'-'+ci,class:'entry-sub-item',role:'option',tabindex:'-1',
+          title:ch.title,'aria-label':num(realIdx+1)+' '+ch.title+' '+clock(ch.at),'aria-selected':'false','aria-current':String(cActive)},
+          makeIndex(cActive,num(realIdx+1)),h('span',{},ch.title),h('time',{},clock(ch.at)))
+         cBtn.onclick=()=>choose({bvid:item.bvid,p:part.p,at:ch.at,title:ch.title})
+         selectable.push(cBtn)
+         nested.append(cBtn)
+        })
+        pGroup.append(nested)
+       }
+       sub.append(pGroup)
+      })
+     }
+    }else if(hasChapters){
+     const shownCh=q&&!selfMatch?matchingSingleCh:singleChapters
+     shownCh.forEach((ch,ci)=>{
+      const cActive=isCurrent&&chapter===singleChapters.indexOf(ch)
+      const cBtn=h('button',{type:'button',id:'collection-c-'+idx+'-'+ci,class:'entry-sub-item',role:'option',tabindex:'-1',
+       title:ch.title,'aria-label':num(ci+1)+' '+ch.title+' '+clock(ch.at),'aria-selected':'false','aria-current':String(cActive)},
+       makeIndex(cActive,num(ci+1)),h('span',{},ch.title),h('time',{},clock(ch.at)))
+      cBtn.onclick=()=>choose({bvid:item.bvid,p:1,at:ch.at,title:ch.title})
+      selectable.push(cBtn)
+      sub.append(cBtn)
+     })
+    }
+    group.append(sub)
+   }
+   nodes.push(group)
+  })
+  if(!folderState.items.length&&folderState.loading){
+   nodes.push(h('div',{class:'entry-state'},'正在读取收藏夹…'))
+  }else if(!folderState.items.length&&folderState.error){
+   const retry=h('button',{type:'button'},'重试')
+   retry.onclick=()=>api.loadFolder?.(false)
+   nodes.push(h('div',{class:'entry-state'},h('span',{},folderState.error),retry))
+  }else if(folderState.hasMore&&!q){
+   const more=h('button',{type:'button',id:'collection-more',class:'entry-more',disabled:folderState.loading},
+    folderState.loading?'正在加载…':'加载更多（已载入 '+folderState.items.length+(folderState.total?' / '+folderState.total:'')+'）')
+   more.onclick=()=>api.loadFolder?.(true)
+   nodes.push(more);selectable.push(more)
+  }
+  box.replaceChildren(...nodes)
+  $('noMatch').hidden=!!nodes.length
+  const active=box.querySelector('[aria-current=true]')
+  const target=selectable.find(el=>el.id===last)
+  if(!q&&!collectionScrolled&&active){
+   collectionScrolled=true
+   box.scrollTop=Math.max(0,active.offsetTop-box.clientHeight/3)
+  }
+  highlight(target||(q?selectable[0]:null))
+ }
  function renderMenu(){
+  if(kind==='collection'){renderCollectionMenu();return}
+  $('folderMeta').hidden=true
   const q=search.value.trim().toLowerCase()
   const part=kind==='parts',rows=part?parts:chapters
   const box=$('entries'),items=[]
@@ -276,10 +496,9 @@ export function createStudio(app,filters,api){
     const src=art(row.pic)
     const image=src?h('img',{src,alt:'',loading:'lazy',decoding:'async'}):null
     if(image)image.onerror=()=>image.remove()
-    const index=current?h('small',{class:'sound','aria-hidden':'true'},h('i'),h('i'),h('i')):h('small',{},code)
     const b=h('button',{type:'button',id:kind+'-'+i,role:'option',tabindex:'-1',title:row.title,
       'aria-label':code+' '+row.title+' '+t,'aria-selected':'false','aria-current':String(current)},
-      index,image,h('span',{},row.title),h('time',{},t))
+      makeIndex(current,code),image,h('span',{},row.title),h('time',{},t))
     b.onclick=()=>choose(row);items.push(b)
   })
   box.replaceChildren(...items)
@@ -294,13 +513,25 @@ export function createStudio(app,filters,api){
   if(next==='chapters'&&phase==='failed'){api.retry();return}
   if(kind)$(kind).ariaExpanded='false'
   kind=next
-  search.value='';search.placeholder=kind==='parts'?'搜索分 P':'搜索章节'
+  search.value='';search.placeholder=kind==='collection'?'搜索收藏夹或分 P':kind==='parts'?'搜索分 P':'搜索章节'
+  if(kind==='collection'){
+   collectionScrolled=false
+   if(info.bvid&&(parts.length>1||chapters.length))expandedVideos.add(info.bvid)
+   if(info.bvid&&info.p&&chapters.length)expandedParts.add(info.bvid+':'+info.p)
+   if(!folderState.items.length&&!folderState.loading)api.loadFolder?.(false)
+  }
   $(kind).ariaExpanded='true'
-  $('catalog').hidden=false;renderMenu()
+  $('catalog').hidden=false;syncDirBar();renderMenu()
   search.focus({preventScroll:true})
  }
+ $('collection').onclick=()=>openMenu('collection')
  $('parts').onclick=()=>openMenu('parts')
  $('chapters').onclick=()=>openMenu('chapters')
+ $('entries').addEventListener('scroll',()=>{
+  if(kind!=='collection'||!folderState.hasMore||folderState.loading)return
+  const box=$('entries')
+  if(box.scrollTop+box.clientHeight>=box.scrollHeight-80)api.loadFolder?.(true)
+ },{passive:true})
  $('dismiss').onclick=()=>{const origin=$(kind);closeMenu();origin.focus()}
  search.oninput=()=>{highlight(null);renderMenu()}
  const outside=e=>{if(kind&&!e.composedPath().includes($('picker')))closeMenu()}
@@ -388,10 +619,19 @@ export function createStudio(app,filters,api){
   if(kind&&target===search&&!e.isComposing&&['ArrowDown','ArrowUp','Enter'].includes(e.key)){
    e.preventDefault();e.stopImmediatePropagation()
    const box=$('entries')
-   const sel=box.querySelector('[aria-selected=true]')||box.querySelector('[aria-current=true]')
-   if(e.key==='Enter')(sel||box.firstElementChild)?.click()
-   else if(e.key==='ArrowDown')highlight(sel?.nextElementSibling||box.firstElementChild)
-   else highlight(sel?.previousElementSibling||box.lastElementChild)
+   if(kind==='collection'){
+    const opts=Array.from(box.querySelectorAll('button.entry-main,button.entry-sub-item,button.entry-more'))
+    const sel=opts.find(el=>el.ariaSelected==='true')||opts.find(el=>el.ariaCurrent==='true')
+    const i=sel?opts.indexOf(sel):-1
+    if(e.key==='Enter')(sel||opts[0])?.click()
+    else if(e.key==='ArrowDown')highlight(opts[(i+1)%opts.length]||null)
+    else highlight(opts[i>0?i-1:opts.length-1]||null)
+   }else{
+    const sel=box.querySelector('[aria-selected=true]')||box.querySelector('[aria-current=true]')
+    if(e.key==='Enter')(sel||box.firstElementChild)?.click()
+    else if(e.key==='ArrowDown')highlight(sel?.nextElementSibling||box.firstElementChild)
+    else highlight(sel?.previousElementSibling||box.lastElementChild)
+   }
    return true
   }
   if(target.closest('input,details,select,.lv-tabs'))return false
@@ -412,6 +652,7 @@ export function createStudio(app,filters,api){
  notices.observe(api.notice,{childList:true,subtree:true})
  cleanup.push(()=>notices.disconnect())
  return {show,theme,sync,syncTracks,keydown,dispose,directory,
+  folder:setFolder,videoParts:setVideoParts,partChapters:setPartChapters,
   suspend(){show('');panel.remove();clearTimeout(timer);message.textContent=''},
   resume(){app.append(panel);return phase==='ready'},
   spectrum(bins){const v=video();if(view&&v?.duration)paint(v.currentTime/v.duration,bins)}}

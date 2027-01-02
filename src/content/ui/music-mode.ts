@@ -8,7 +8,7 @@ import {icon as localIcon} from './records/icons.js'
 import {appendMarkup} from '../dom'
 import { findPrimaryVideo } from '../modal-media';
 import { addCurrentTrack, editQueue, nextTrack, queueKey, readQueue, trackKey, type QueueMode } from '../listening-queue';
-import { parseVideoUrl, type VideoPosition } from '../../shared/video-modal';
+import type { VideoPosition } from '../../shared/video-modal';
 import { ListeningPlayer } from './listening-player';
 import { listeningLayout } from './music-layout';
 import { glassChoices, glassChoiceOf, glassPatch, type GlassChoice } from '../../shared/glass-choice';
@@ -16,7 +16,7 @@ import { saveSettings } from '../../shared/settings';
 import { h, icon, guardTyping } from '../dom';
 import { parseLrc, lyricIndex, type LyricLine } from '../music-lyrics';
 import css from './music-mode.css?inline';
-import {partsOf,chaptersOf} from './records/directory.js'
+import { partsOf, chaptersOf, parseTrackUrl, parseListMediaId, folderItemOf } from './records/directory.js';
 import { getJSON,getWbi } from '../api/http';
 import { createVisualizer, type VisualizerMode } from './music-visualizer';
 import { MUSIC_ICONS } from './music-icons';
@@ -238,11 +238,167 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
   let metadataAbort:AbortController|null=null,metadataCover='',metadataAuthor='';
   let crop={x:0,y:0,w:1,h:1},picking=false,cropDraft={...crop},selectionFocus:HTMLElement|null=null;
   const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches||document.documentElement.classList.contains('margin-reduce');
+  type FolderItem = NonNullable<ReturnType<typeof folderItemOf>>;
+  type PartItem = ReturnType<typeof partsOf>[number];
+  type ChapterItem = ReturnType<typeof chaptersOf>[number];
   const queuedPlayer = new ListeningPlayer();
   const mediaDocument = () => queuedPlayer.frame?.contentDocument || document;
-  const currentId = () => queuedPlayer.item?.bvid || parseVideoUrl(location.href)?.bvid || '';
-  const currentPage=()=>parseVideoUrl(mediaDocument().URL)?.p||queuedPlayer.item?.p||1
+  let resolvedBvid = '', resolvedOid = '';
+  const currentTrackUrl = () => parseTrackUrl(mediaDocument().URL) || parseTrackUrl(location.href);
+  const currentId = () => {
+    if (queuedPlayer.item?.bvid) return queuedPlayer.item.bvid;
+    const parsed = currentTrackUrl();
+    if (parsed?.bvid) return parsed.bvid;
+    if (parsed?.oid && parsed.oid === resolvedOid && resolvedBvid) return resolvedBvid;
+    return '';
+  };
+  const currentPage = () => queuedPlayer.item?.p || currentTrackUrl()?.p || 1;
   const currentTrack = () => ({ bvid: currentId(), p: currentPage() });
+  const partsCache = new Map<string, PartItem[]>();
+  const chaptersCache = new Map<string, ChapterItem[]>();
+  const partsInFlight = new Set<string>();
+  const chaptersInFlight = new Set<string>();
+  const rememberCache = <T>(map: Map<string, T>, key: string, value: T) => {
+    if (map.size >= 64) map.delete(map.keys().next().value!);
+    map.set(key, value);
+  };
+  let folderAbort: AbortController | null = null;
+  let folderIds: { id: string; bvid: string }[] = [];
+  let folder = {
+    mediaId: '', title: '', owner: '', total: 0,
+    items: [] as FolderItem[], nextPage: 1, hasMore: false, loading: false, error: '', currentIndex: -1,
+  };
+  function syncFolderIndex() {
+    const id = currentId();
+    if (!id) { folder.currentIndex = -1; return; }
+    const fromIds = folderIds.findIndex(entry => entry.bvid ? entry.bvid === id : false);
+    if (fromIds >= 0) { folder.currentIndex = fromIds; return; }
+    folder.currentIndex = folder.items.findIndex(item => item.bvid === id);
+  }
+  function pushFolder() {
+    syncFolderIndex();
+    studio?.folder({
+      mediaId: folder.mediaId,
+      title: folder.title,
+      owner: folder.owner,
+      total: folder.total || folderIds.length || folder.items.length,
+      items: folder.items.slice(),
+      hasMore: folder.hasMore,
+      loading: folder.loading,
+      error: folder.error,
+      currentIndex: folder.currentIndex,
+    });
+  }
+  function resetFolder() {
+    folderAbort?.abort(); folderAbort = null;
+    folderIds = [];
+    folder = { mediaId: '', title: '', owner: '', total: 0, items: [], nextPage: 1, hasMore: false, loading: false, error: '', currentIndex: -1 };
+  }
+  async function loadFolder(more = false) {
+    const mediaId = parseListMediaId(location.href);
+    if (!mediaId) {
+      if (folder.mediaId) { resetFolder(); pushFolder(); }
+      return;
+    }
+    if (folder.mediaId !== mediaId) {
+      resetFolder();
+      folder.mediaId = mediaId;
+    }
+    if (folder.loading) return;
+    if (more && !folder.hasMore) return;
+    folderAbort?.abort();
+    const own = folderAbort = new AbortController();
+    const valid = () => opened && folderAbort === own && folder.mediaId === mediaId;
+    folder.loading = true; folder.error = ''; pushFolder();
+    const timer = window.setTimeout(() => own.abort(), 12_000);
+    const seen = new Set(folder.items.map(item => item.bvid));
+    const fetchPage = async (pn: number) => {
+      const data = await getJSON<{ medias?: unknown[] | null; has_more?: boolean }>(
+        '/x/v3/fav/resource/list', { media_id: mediaId, platform: 'web', pn, ps: 20 }, own.signal);
+      if (!valid()) return false;
+      for (const raw of Array.isArray(data?.medias) ? data.medias : []) {
+        const item = folderItemOf(raw);
+        if (item && !seen.has(item.bvid)) { seen.add(item.bvid); folder.items.push(item); }
+      }
+      folder.nextPage = pn + 1;
+      folder.hasMore = !!data?.has_more;
+      return true;
+    };
+    try {
+      if (!more && folder.items.length === 0) {
+        const [infoRes, idsRes] = await Promise.allSettled([
+          getJSON<{ title?: string; media_count?: number; upper?: { name?: string } }>('/x/v3/fav/folder/info', { media_id: mediaId }, own.signal),
+          getJSON<{ id?: string | number; type?: number; bvid?: string; bv_id?: string }[]>('/x/v3/fav/resource/ids', { media_id: mediaId, platform: 'web' }, own.signal),
+        ]);
+        if (!valid()) return;
+        if (infoRes.status === 'fulfilled' && infoRes.value) {
+          if (typeof infoRes.value.title === 'string') folder.title = infoRes.value.title.trim();
+          if (Number.isFinite(infoRes.value.media_count)) folder.total = Number(infoRes.value.media_count);
+          if (typeof infoRes.value.upper?.name === 'string') folder.owner = infoRes.value.upper.name.trim();
+        }
+        if (idsRes.status === 'fulfilled' && Array.isArray(idsRes.value)) {
+          folderIds = idsRes.value
+            .filter(entry => entry && (entry.type === 2 || entry.type == null))
+            .map(entry => ({ id: String(entry.id ?? ''), bvid: String(entry.bvid || entry.bv_id || '') }));
+          if (!folder.total && folderIds.length) folder.total = folderIds.length;
+        }
+        if (!await fetchPage(1)) return;
+        // If current video is on a later page (e.g. 35/125), auto-load contiguous pages up to page 5.
+        const id = currentId();
+        if (id && !seen.has(id)) {
+          const idx = folderIds.findIndex(entry => entry.bvid === id);
+          const targetPage = idx >= 0 ? Math.min(5, Math.floor(idx / 20) + 1) : 1;
+          for (let pn = 2; pn <= targetPage && folder.hasMore; pn++) {
+            if (!await fetchPage(pn)) return;
+          }
+        }
+      } else {
+        await fetchPage(folder.nextPage);
+      }
+      if (valid()) { folder.loading = false; pushFolder(); }
+    } catch {
+      if (valid()) { folder.loading = false; if (!folder.items.length) folder.error = '收藏夹读取失败'; pushFolder(); }
+    } finally { clearTimeout(timer); }
+  }
+  async function fetchPlayerChapters(bvid: string, part: PartItem, signal: AbortSignal) {
+    const player = await getWbi('/x/player/wbi/v2', { bvid, cid: part.cid }, signal).catch(() => {
+      signal.throwIfAborted();
+      return getJSON('/x/player/v2', { bvid, cid: part.cid }, signal);
+    });
+    return chaptersOf(player, part);
+  }
+  async function loadVideoParts(bvid: string) {
+    const cached = partsCache.get(bvid);
+    if (cached) { studio?.videoParts(bvid, 'ready', cached); return; }
+    if (partsInFlight.has(bvid)) return;
+    partsInFlight.add(bvid);
+    studio?.videoParts(bvid, 'loading', []);
+    try {
+      const data = await getJSON<{ cid?: string | number; title?: string; duration?: number; pages?: unknown[] }>(
+        '/x/web-interface/view', { bvid }, AbortSignal.timeout(8000));
+      const parsed = partsOf(data, bvid);
+      rememberCache(partsCache, bvid, parsed);
+      if (opened) studio?.videoParts(bvid, 'ready', parsed);
+    } catch {
+      if (opened) studio?.videoParts(bvid, 'failed', []);
+    } finally { partsInFlight.delete(bvid); }
+  }
+  async function loadPartChapters(bvid: string, part: { p: number; cid: string; duration?: number }) {
+    const ck = bvid + ':' + part.cid;
+    const cached = chaptersCache.get(ck);
+    if (cached) { studio?.partChapters(bvid, part.cid, 'ready', cached); return; }
+    if (chaptersInFlight.has(ck)) return;
+    chaptersInFlight.add(ck);
+    studio?.partChapters(bvid, part.cid, 'loading', []);
+    try {
+      const normalized = { p: part.p, bvid, cid: part.cid, t: 0, title: 'P' + part.p, duration: part.duration || 0, pic: '' };
+      const parsed = await fetchPlayerChapters(bvid, normalized, AbortSignal.timeout(8000));
+      rememberCache(chaptersCache, ck, parsed);
+      if (opened) studio?.partChapters(bvid, part.cid, 'ready', parsed);
+    } catch {
+      if (opened) studio?.partChapters(bvid, part.cid, 'failed', []);
+    } finally { chaptersInFlight.delete(ck); }
+  }
   const heard = new Set<string>();
   let switchId = 0;
   let originalPlayback: { video: HTMLVideoElement; playing: boolean } | null = null;
@@ -311,6 +467,14 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
       forgetPendingPlayback();
       if (previous && !previous.paused) previous.pause();
       bind();
+      if (item.t > 0 && video) {
+        const targetTime = item.t;
+        const applySeek = () => {
+          if (video && Number.isFinite(video.duration)) video.currentTime = Math.max(0, Math.min(video.duration, targetTime));
+        };
+        if (Number.isFinite(video.duration) && video.duration > 0) applySeek();
+        else video.addEventListener('loadedmetadata', applySeek, { once: true });
+      }
       queueNotice.textContent = '';
     } catch {
       if (own !== switchId) return;
@@ -337,14 +501,36 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     if (next) void switchTrack(next);
   }
   function onEnded(event: Event) {
-    if (event.target !== video || !queue.length) return;
-    event.stopImmediatePropagation();
-    advance(true);
+    if (event.target !== video) return;
+    if (queue.length) {
+      event.stopImmediatePropagation();
+      advance(true);
+      return;
+    }
+    if (queuedPlayer.frame && !video?.loop && folder.mediaId) {
+      const id = currentId(), p = currentPage();
+      const cachedParts = partsCache.get(id);
+      if (cachedParts && cachedParts.length > 1) {
+        const pi = cachedParts.findIndex(item => item.p === p);
+        if (pi >= 0 && pi + 1 < cachedParts.length) {
+          event.stopImmediatePropagation();
+          const next = cachedParts[pi + 1];
+          void switchTrack({ bvid: id, p: next.p, t: 0, title: next.title });
+          return;
+        }
+      }
+      const fi = folder.items.findIndex(item => item.bvid === id);
+      if (fi >= 0 && fi + 1 < folder.items.length) {
+        event.stopImmediatePropagation();
+        const next = folder.items[fi + 1];
+        void switchTrack({ bvid: next.bvid, p: 1, t: 0, title: next.title });
+      }
+    }
   }
   mode.onchange = () => heard.clear();
   nextButton.onclick = () => advance(false);
   addButton.onclick = () => void addCurrentTrack().then(message => { queueNotice.textContent = message; });
-  const contentKey=()=>`${mediaDocument().URL.split('?')[0]}:${new URLSearchParams(mediaDocument().location.search).get('p')||'1'}:${mediaDocument().querySelector('.video-title')?.textContent?.trim()||'当前视频'}`;
+  const contentKey=()=>{const t=currentTrack();return `${mediaDocument().URL.split('?')[0]}:${t.bvid}:${t.p}:${mediaDocument().querySelector('.video-title')?.textContent?.trim()||'当前视频'}`;};
   let context:AudioContext|null=null,stream:MediaStream|null=null,source:MediaStreamAudioSourceNode|null=null,analyser:AnalyserNode|null=null,bins:Uint8Array<ArrayBuffer>|null=null;
   let spectrumFrame=0,lastPaint=0,starting=false,spectrumWanted=true;
   function setStyle(el:HTMLElement,key:string,value:string,records=styles){
@@ -444,25 +630,40 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
   }
   function cancelCover(){clearTimeout(coverTimer);if(coverProbe){coverProbe.onload=coverProbe.onerror=null;coverProbe.removeAttribute('src');coverProbe=null;}}
   async function requestMetadata(){
-    metadataAbort?.abort();const own=new AbortController();metadataAbort=own;const ownKey=metadataKey;
+    metadataAbort?.abort();const own=new AbortController();metadataAbort=own;let ownKey=metadataKey;
     studio?.syncTracks()
     studio?.directory([],[],'loading')
-    const bvid=currentId();if(!bvid){studio?.directory([],[],'failed');return}
+    const track=currentTrackUrl();
+    let bvid=currentId();
+    const oid=!bvid&&track?.oid?track.oid:'';
+    if(!bvid&&!oid){studio?.directory([],[],'failed');return}
     const page=currentPage()
     let parts:ReturnType<typeof partsOf>=[]
-    const valid=()=>opened&&metadataKey===ownKey&&metadataAbort===own&&bvid===currentId()&&page===currentPage()
+    const valid=()=>opened&&metadataKey===ownKey&&metadataAbort===own&&page===currentPage()&&(!bvid||bvid===currentId()||oid===currentTrackUrl()?.oid)
     const timer=window.setTimeout(()=>own.abort(),8000);
     try{
-      const data=await getJSON<{pic?:string;owner?:{name?:string};pages?:unknown[]}>('/x/web-interface/view',{bvid},own.signal);
+      const data=await getJSON<{bvid?:string;pic?:string;owner?:{name?:string};pages?:unknown[]}>(
+        '/x/web-interface/view',bvid?{bvid}:{aid:oid},own.signal);
       if(!valid())return;
+      if(!bvid&&data.bvid){bvid=data.bvid;resolvedBvid=data.bvid;resolvedOid=oid;ownKey=metadataKey=contentKey();}
+      if(!bvid)throw Error('视频标识不可用');
       metadataCover=data.pic||'';metadataAuthor=data.owner?.name||'';if(!mediaDocument().querySelector('.up-name, .up-info-container .name')?.textContent?.trim()&&metadataAuthor)author.textContent=metadataAuthor;loadCover();
       parts=partsOf(data,bvid)
+      rememberCache(partsCache,bvid,parts)
+      if(folder.mediaId)pushFolder();
       const part=parts.find(item=>item.p===page)
       studio?.syncTracks()
       if(!part)throw Error('分 P 不可用')
+      const ck=bvid+':'+part.cid
+      const cachedChapters=chaptersCache.get(ck)
+      if(cachedChapters){
+        if(valid())studio?.directory(parts,cachedChapters,'ready')
+        return
+      }
       studio?.directory(parts,[],'loading')
-      const player=await getWbi('/x/player/wbi/v2',{bvid,cid:part.cid},own.signal)
-      if(valid())studio?.directory(parts,chaptersOf(player,part),'ready')
+      const points=await fetchPlayerChapters(bvid,part,own.signal)
+      rememberCache(chaptersCache,ck,points)
+      if(valid())studio?.directory(parts,points,'ready')
     }catch{if(valid())studio?.directory(parts,[],'failed')}finally{clearTimeout(timer);}
   }
   function loadCover(){
@@ -537,6 +738,9 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     clearTimeout(releaseTimer)
     if(studio){
       if(!studio.resume()||!coverReady)metadataKey=''
+      const listId=parseListMediaId(location.href)
+      if(listId&&(!folder.items.length||folder.mediaId!==listId))void loadFolder(false)
+      else pushFolder()
       return
     }
     metadataKey=''
@@ -544,9 +748,14 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
       video:()=>video,queue:()=>queue,notice:queueNotice,open:()=>switchView('record'),
       current:()=>({bvid:currentId(),p:currentPage(),title:title.textContent||'当前视频',author:author.textContent||'',cover:coverReady?cover.src:''}),
       play:()=>play.click(),repeat:()=>repeat.click(),seek,retry:requestMetadata,
+      loadFolder:(more?:boolean)=>void loadFolder(more),
+      loadVideoParts:(bvid:string)=>void loadVideoParts(bvid),
+      loadPartChapters:(bvid:string,part:{p:number;cid:string;duration?:number})=>void loadPartChapters(bvid,part),
       track:(item:VideoPosition)=>void switchTrack(item),
       spectrum:()=>spectrumWanted&&analyser?bins:null
     })
+    if(parseListMediaId(location.href))void loadFolder(false)
+    else pushFolder()
   }
   const selectionHost=h('div',{id:'margin-listen-crop',role:'dialog','aria-modal':'true','aria-label':'调整原画歌词',hidden:''}),selectionRoot=selectionHost.attachShadow({mode:'open'});
   const selectionStage=h('div',{class:'lv-crop-stage','aria-label':'原画歌词选区编辑区域'});
@@ -618,6 +827,7 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     if (originalPlayback?.playing) void originalPlayback.video.play().catch(() => {});
     originalPlayback = null;
     heard.clear();
+    folderAbort?.abort();folderAbort=null;folder.loading=false;
     cardLayout.close();toolsMenu.open=false;lyricOptions.open=false;viewAnimations.forEach(animation=>animation.cancel());viewAnimations=[];disposeGlass.forEach(dispose=>dispose());disposeGlass=[];document.documentElement.classList.remove('margin-listening-bg');onOpenChange?.(false);mediaRevision++;metadataAbort?.abort();cancelCover();themeObserver.disconnect();cancelAnimationFrame(themeFrame);themeFrame=0;clearInterval(poll);cancelAnimationFrame(layoutFrame);layoutFrame=0;ro.disconnect();mediaEvents?.abort();stopSpectrum();restoreStyles(viewStyles);restoreStyles();document.documentElement.classList.remove('margin-listening-mode','margin-listening-input');frame=null;video=null;host.hidden=true;document.removeEventListener('keydown',onKey,true);returnFocus?.isConnected&&returnFocus.focus({preventScroll:true});}
   retryCover.addEventListener('click',()=>{cancelCover();coverTried.clear();loadCover();void requestMetadata();});
   function onKey(event:KeyboardEvent){
