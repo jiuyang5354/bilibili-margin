@@ -58,14 +58,23 @@ export function stock(renderer){
   return t
  }
  function sheet(file){
+  if(ended)return Promise.resolve(undefined)
   let entry=files.get(file)
   if(!entry){
+   const url=get(file+'.webp')
    entry={refs:0}
    files.set(file,entry)
-   entry.task=loader.loadAsync(get(file+'.webp')).then(t=>{
-    if(ended||!entry.refs)t.dispose()
-    else entry.tex=tune(t,!/-(fx|rail)$/.test(file))
+   entry.task=loader.loadAsync(url).then(t=>{
+    if(ended||!entry.refs){
+     t.dispose()
+     if(files.get(file)===entry)files.delete(file)
+     return undefined
+    }
+    entry.tex=tune(t,!/-(fx|rail)$/.test(file))
     return entry.tex
+   },err=>{
+    if(files.get(file)===entry)files.delete(file)
+    throw err
    })
   }
   entry.refs++
