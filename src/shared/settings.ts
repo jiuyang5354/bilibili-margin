@@ -23,9 +23,9 @@ export type ShaderId = 'aurora' | 'silk' | 'mesh' | 'grain' | 'ice' | 'veil' | '
 export type BgMode = 'random' | 'fixed' | 'image' | 'wallpaper' | 'off';
 export type VideoProgressMode = 'floating' | 'docked';
 
-/** 首页可以隐藏的部件（v0.43）：首页顶部的搜索框、日期栏、换一批按钮，以及卡片上的各项信息 */
-export type HomeBit = 'search' | 'date' | 'refresh' | 'author' | 'views' | 'danmaku' | 'ago' | 'dur' | 'reason' | 'modalPlay';
-export const HOME_BITS: HomeBit[] = ['search', 'date', 'refresh', 'author', 'views', 'danmaku', 'ago', 'dur', 'reason', 'modalPlay'];
+/** 首页可以隐藏的部件（v0.43）：首页顶部的搜索框、日期栏、换一批按钮、刷视频按钮，以及卡片上的各项信息 */
+export type HomeBit = 'search' | 'date' | 'refresh' | 'swipe' | 'author' | 'views' | 'danmaku' | 'ago' | 'dur' | 'reason' | 'modalPlay';
+export const HOME_BITS: HomeBit[] = ['search', 'date', 'refresh', 'swipe', 'author', 'views', 'danmaku', 'ago', 'dur', 'reason', 'modalPlay'];
 
 /** 首页可排序的板块（v0.47）：搜索区、足迹+天气、分类栏、视频流、页脚 */
 export type HomeSection = 'hero' | 'dash' | 'toolbar' | 'feed' | 'footer';

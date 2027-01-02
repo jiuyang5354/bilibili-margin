@@ -103,6 +103,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const searchT = partT('search', '搜索框');
   const dateT = partT('date', '日期栏');
   const refreshT = partT('refresh', '换一批');
+  const swipeT = partT('swipe', '刷视频按钮');
   const CARD_BITS: [HomeBit, string][] = [['author', 'UP 主'], ['views', '播放'], ['danmaku', '弹幕'], ['ago', '发布时间'], ['dur', '时长'], ['reason', '推荐理由'], ['modalPlay', '页内播放按钮']];
   const shownCard = (hide: HomeBit[]) => CARD_BITS.map(([k]) => k).filter((k) => !hide.includes(k));
   const cardBits = pillToggles<HomeBit>(CARD_BITS, shownCard(s0.homeHide), (_on, item, enabled) => hideSet(item, enabled));
@@ -829,6 +830,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('搜索框', '关掉后用顶栏的小搜索框', searchT),
     row('日期栏', '推荐上方的日期和「For You」', dateT),
     row('换一批按钮', null, refreshT),
+    row('刷视频按钮', '关闭后隐藏分类栏的「刷视频」入口（仍可在命令面板打开）', swipeT),
     row('足迹热力图', '关掉只是不显示，足迹照样在本机记录', foot),
     row('天气', '显示首页天气卡片；关闭后隐藏卡片且不再请求天气和城市定位', wxT),
     drawer('天气城市与卡片信息', () => { const l = savedLoc(); return l?.manual ? l.name : '自动定位'; },
@@ -962,7 +964,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [dfsS, 'dynamicSize'], [feedAutoT, 'feedAutoRefresh'], [mode, { bg: 'mode' }], [swatches, { bg: 'shader' }],
     [poolBox, { bg: 'pool' }], [intensity, { bg: 'intensity' }],
     [wpBlur, { bg: 'blur' }], [wpFit, { bg: 'fit' }], [wpRate, { bg: 'rate' }], [wpRotate, { bg: 'rotate' }],
-    [searchT, { homeHide: ['search'] }], [dateT, { homeHide: ['date'] }], [refreshT, { homeHide: ['refresh'] }],
+    [searchT, { homeHide: ['search'] }], [dateT, { homeHide: ['date'] }], [refreshT, { homeHide: ['refresh'] }], [swipeT, { homeHide: ['swipe'] }],
     [foot, 'footprint'], [wxT, 'weather'], [cardBits, { homeHide: CARD_BITS.map(([bit]) => bit) }],
     [cols, 'cols'], [homeDefaultTab, 'homeDefaultTab'], [classicSources, 'classicSources'], [homeWidth, 'homeWidth'],
     [homeTextSize, 'homeTextSize'], [livePreviewT, 'liveHoverPreview'],
@@ -1047,6 +1049,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       searchT.setAttribute('aria-checked', String(!s.homeHide.includes('search')));
       dateT.setAttribute('aria-checked', String(!s.homeHide.includes('date')));
       refreshT.setAttribute('aria-checked', String(!s.homeHide.includes('refresh')));
+      swipeT.setAttribute('aria-checked', String(!s.homeHide.includes('swipe')));
       tabRefreshT.setAttribute('aria-checked', String(s.tabRefresh));
       batchNavT.setAttribute('aria-checked', String(s.batchNav));
       batchRefreshT.setAttribute('aria-checked', String(s.batchRefresh));
